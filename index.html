@@ -545,8 +545,14 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           <div>
-            <label class="block font-bold text-slate-700 mb-1">地點 / 餐廳名稱 *</label>
+            <div class="flex items-center justify-between gap-1 mb-1">
+              <label class="block font-bold text-slate-700">地點 / 餐廳名稱 *</label>
+              <button type="button" id="autoLocateNameBtn" onclick="locatePlaceByNameInModal()" class="px-2 py-0.5 rounded-lg text-[11px] font-extrabold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 transition">
+                🎯 依名稱自動定位
+              </button>
+            </div>
             <input id="placeName" type="text" required placeholder="例如：合歡山、阿霞飯店" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200" />
+            <div id="nameLocateStatus" class="text-[11px] text-slate-500 mt-1"></div>
           </div>
           <div>
             <label class="block font-bold text-slate-700 mb-1">狀態 *</label>
@@ -1820,6 +1826,84 @@
       renderAll();
       parsedSyncCandidates = [];
       closeModal('syncModal');
+    }
+
+    async function locatePlaceByNameInModal() {
+      const nameInput = document.getElementById('placeName');
+      const countySelect = document.getElementById('placeCounty');
+      const statusEl = document.getElementById('nameLocateStatus');
+      const btnEl = document.getElementById('autoLocateNameBtn');
+      const queryName = (nameInput?.value || '').trim();
+      const county = countySelect?.value || '臺北市';
+
+      if (!queryName) {
+        if (statusEl) statusEl.textContent = '⚠️ 請先輸入地點或餐廳名稱';
+        nameInput?.focus();
+        return;
+      }
+
+      if (navigator.onLine === false) {
+        if (statusEl) statusEl.textContent = '📶 目前處於離線狀態，無法線上搜尋位置，可改用拖曳圖釘微調。';
+        return;
+      }
+
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = '⏳ 定位中...';
+      }
+      if (statusEl) statusEl.textContent = `🔍 正在搜尋「${queryName}（${county}）」...`;
+
+      try {
+        const cObj = COUNTIES.find(c => c.name === county) || COUNTIES[1];
+        const cleanName = queryName.replace(/[｜|｜／/（(].*$/, '').trim();
+        const queries = [
+          `${queryName} ${county} 台灣`,
+          `${cleanName} ${county} 台灣`,
+          `${cleanName} 台灣`
+        ];
+
+        let found = null;
+        for (const q of queries) {
+          const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&addressdetails=1&countrycodes=tw&q=${encodeURIComponent(q)}`);
+          if (resp.ok) {
+            const data = await resp.json();
+            if (Array.isArray(data) && data.length > 0) {
+              found = {
+                lat: parseFloat(data[0].lat),
+                lng: parseFloat(data[0].lon),
+                displayName: data[0].display_name || q
+              };
+              break;
+            }
+          }
+          await sleep(250);
+        }
+
+        if (found && !Number.isNaN(found.lat) && !Number.isNaN(found.lng)) {
+          applyPickerCoordinates(found.lat, found.lng, true);
+          const mapsInput = document.getElementById('placeMapsUrl');
+          if (mapsInput && !mapsInput.value.trim()) {
+            mapsInput.value = buildMapsUrl(queryName, found.lat, found.lng);
+          }
+          if (statusEl) {
+            statusEl.textContent = `✅ 已定位（${found.lat.toFixed(5)}, ${found.lng.toFixed(5)}），可再拖曳圖釘微調。`;
+          }
+        } else {
+          applyPickerCoordinates(cObj.lat, cObj.lng, true);
+          if (statusEl) {
+            statusEl.textContent = `⚠️ 查無精確座標，已先移至「${county}」中心，請拖曳圖釘微調位置。`;
+          }
+        }
+      } catch (err) {
+        if (statusEl) {
+          statusEl.textContent = `❌ 搜尋失敗（${err && err.message ? err.message : '網路錯誤'}），可拖曳圖釘手動定位。`;
+        }
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = '🎯 依名稱自動定位';
+        }
+      }
     }
 
     async function geocodeTaiwanPlace(name, county) {
