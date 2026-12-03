@@ -1,0 +1,2311 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="台灣旅遊地圖 PRO" />
+  <meta name="theme-color" content="#0f766e" />
+  <title>台灣旅遊地圖與足跡系統 PRO — Safari / Chrome 捷徑與離線優化版</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#f0fdfa',
+              100: '#ccfbf1',
+              500: '#14b8a6',
+              600: '#0d9488',
+              700: '#0f766e',
+              800: '#115e59',
+              900: '#134e4a'
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- Leaflet Interactive Map CSS & JS (Keyless) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <!-- JSZip for KML/KMZ/Takeout ZIP -->
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+
+  <!-- exifr for iPhone EXIF GPS -->
+  <script src="https://cdn.jsdelivr.net/npm/exifr@7.1.3/dist/lite.umd.js"></script>
+
+  <!-- heic2any for iPhone HEIC photo conversion fallback -->
+  <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
+
+  <style>
+    :root {
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      padding-top: var(--safe-top);
+      padding-bottom: calc(82px + var(--safe-bottom));
+      background-color: #f8fafc;
+      color: #0f172a;
+      -webkit-tap-highlight-color: transparent;
+    }
+    @media (min-width: 768px) {
+      body {
+        padding-bottom: 24px;
+      }
+    }
+    #taiwanMap {
+      height: 360px;
+      width: 100%;
+      z-index: 10;
+      background: #e2e8f0;
+    }
+    @media (min-width: 768px) {
+      #taiwanMap {
+        height: 540px;
+      }
+    }
+    #pickerMap {
+      height: 200px;
+      width: 100%;
+      z-index: 10;
+      border-radius: 12px;
+      background: #e2e8f0;
+    }
+    .custom-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9999px;
+      border: 2.5px solid #ffffff;
+      box-shadow: 0 4px 12px rgba(15, 23, 42, 0.28);
+      transition: transform 0.16s ease;
+      position: relative;
+      font-size: 16px;
+      line-height: 1;
+    }
+    .custom-pin:hover {
+      transform: scale(1.12);
+    }
+    .pin-want {
+      outline: 2.5px dashed #f59e0b;
+      outline-offset: 2px;
+    }
+    .pin-visited::after {
+      content: "✓";
+      position: absolute;
+      top: -5px;
+      right: -5px;
+      width: 16px;
+      height: 16px;
+      border-radius: 9999px;
+      background: #10b981;
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1.5px solid #fff;
+    }
+    .scrollbar-thin::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
+    }
+    .scrollbar-thin::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+    .leaflet-popup-content-wrapper {
+      border-radius: 14px;
+      box-shadow: 0 10px 25px rgba(15, 23, 42, 0.16);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Offline / Signal Alert Banner -->
+  <div id="offlineAlertBanner" class="hidden bg-amber-500 text-white px-3 py-2 text-xs font-bold flex items-center justify-between gap-2 z-40">
+    <div class="flex items-center gap-1.5 min-w-0">
+      <span>📶</span>
+      <span id="offlineAlertText" class="truncate">目前處於離線或訊號不穩狀態：本機打卡與照片仍可正常操作，建議先匯出 JSON 備份，恢復連線後再按「⬆️ 推送」同步。</span>
+    </div>
+    <button onclick="exportJSONBackup()" class="px-2.5 py-1 rounded-lg bg-white text-amber-900 font-extrabold text-[11px] shrink-0">
+      💾 立即備份
+    </button>
+  </div>
+
+  <!-- Top Navigation Bar (Compact for iPhone Safari & Chrome) -->
+  <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200 shadow-2xs">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-600 to-emerald-600 text-white flex items-center justify-center text-lg shadow-xs shrink-0">
+          🗺️
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <h1 class="text-sm sm:text-lg font-extrabold tracking-tight text-slate-900 truncate">
+              台灣旅遊地圖 <span class="text-teal-700">PRO</span>
+            </h1>
+            <span id="networkStatusPill" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+              <span>線上</span>
+            </span>
+            <span id="browserEnvPill" class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+              偵測中
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-500 truncate">
+            iPhone 相簿打卡・捷徑傳照・<span id="mobileAccountLabel">ambergu0201@gmail.com</span>
+          </p>
+        </div>
+      </div>
+
+      <!-- Desktop View Tabs -->
+      <nav class="hidden md:flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+        <button onclick="switchTab('map')" id="tab-map" class="tab-btn px-3 py-1.5 rounded-lg text-sm font-bold bg-white text-teal-800 shadow-xs transition">
+          🗺️ 地圖清單
+        </button>
+        <button onclick="switchTab('planner')" id="tab-planner" class="tab-btn px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 transition">
+          🧭 附近順路
+        </button>
+        <button onclick="switchTab('docs')" id="tab-docs" class="tab-btn px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 transition">
+          📄 Docs與捷徑
+        </button>
+        <button onclick="switchTab('album')" id="tab-album" class="tab-btn px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 transition">
+          📸 相簿成就
+        </button>
+      </nav>
+
+      <!-- Compact Top Actions -->
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button onclick="openModal('photoScanModal')" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-indigo-600 text-white hover:bg-indigo-700 shadow-2xs transition flex items-center gap-1">
+          <span>📸</span><span>相簿定位</span>
+        </button>
+        <button onclick="openPlaceEditor()" class="px-2.5 py-1.5 rounded-xl text-xs font-extrabold bg-teal-700 text-white hover:bg-teal-800 shadow-2xs transition flex items-center gap-1">
+          <span>＋</span><span>新增</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- iPhone Quick Trip Action Strip -->
+  <section class="max-w-7xl w-full mx-auto px-3 sm:px-6 pt-2.5">
+    <div class="bg-white rounded-2xl p-2.5 border border-slate-200/90 shadow-2xs flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
+      <div class="flex items-center gap-2 shrink-0 text-xs">
+        <span class="px-2.5 py-1 rounded-xl bg-slate-100 font-extrabold text-slate-800">📍 全部 <span id="statTotal">0</span></span>
+        <span class="px-2.5 py-1 rounded-xl bg-amber-50 font-extrabold text-amber-800 border border-amber-200">🚩 想去 <span id="statWant">0</span></span>
+        <span class="px-2.5 py-1 rounded-xl bg-emerald-50 font-extrabold text-emerald-800 border border-emerald-200">✅ 已去 <span id="statVisited">0</span></span>
+        <span class="px-2.5 py-1 rounded-xl bg-indigo-50 font-extrabold text-indigo-800 border border-indigo-200">🖼️ 照片 <span id="statPhotos">0</span> <span id="statStoragePct" class="text-[10px] text-indigo-500">0%</span></span>
+      </div>
+
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button onclick="quickLocateCurrentSpot()" class="px-2.5 py-1 rounded-xl text-xs font-extrabold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100">
+          📍 我在哪裡
+        </button>
+        <button onclick="openModal('syncModal')" class="px-2.5 py-1 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200">
+          🔄 匯入清單
+        </button>
+        <button onclick="pullFromCloud()" class="px-2 py-1 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200" title="拉取雲端">
+          ⬇️
+        </button>
+        <button onclick="pushToCloud()" class="px-2 py-1 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100" title="推送雲端">
+          ⬆️
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Content Area -->
+  <main class="max-w-7xl w-full mx-auto px-3 sm:px-6 py-2.5 flex-1">
+
+    <!-- ==================== TAB 1: MAP & LIST VIEW ==================== -->
+    <div id="view-map" class="space-y-2.5">
+      <!-- Compact Filter Card -->
+      <div class="bg-white rounded-2xl p-2.5 sm:p-3.5 border border-slate-200 shadow-2xs space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-1.5">
+            <button onclick="setStatusFilter('all')" id="filter-status-all" class="status-filter-btn px-3 py-1.5 rounded-xl text-xs font-extrabold bg-slate-900 text-white">全部</button>
+            <button onclick="setStatusFilter('want')" id="filter-status-want" class="status-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">🚩 想去</button>
+            <button onclick="setStatusFilter('visited')" id="filter-status-visited" class="status-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-50 text-emerald-800 border border-emerald-200">✅ 已去過</button>
+          </div>
+
+          <div class="flex items-center gap-1.5 flex-1 sm:flex-initial justify-end">
+            <select id="countyFilter" onchange="onCountyChange()" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-50 border border-slate-200 text-slate-800 max-w-[135px]">
+              <option value="all">🇹🇼 全台22縣市</option>
+            </select>
+            <input id="searchKeyword" oninput="renderAll()" type="text" placeholder="搜尋地點/餐廳..." class="w-full sm:w-44 px-3 py-1.5 rounded-xl text-xs bg-slate-50 border border-slate-200 focus:outline-none focus:ring-2 focus:ring-teal-500" />
+            <button onclick="resetFilters()" class="px-2 py-1.5 rounded-xl text-xs font-semibold text-slate-500 hover:bg-slate-100 shrink-0">重設</button>
+          </div>
+        </div>
+
+        <!-- Horizontal Scrollable 5 Categories -->
+        <div id="categoryFilterBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1 border-t border-slate-100">
+          <button onclick="setCategoryFilter('all')" data-cat="all" class="cat-filter-btn px-3 py-1 rounded-full text-xs font-bold bg-teal-700 text-white shrink-0">全部分類</button>
+          <button onclick="setCategoryFilter('爬山健行')" data-cat="爬山健行" class="cat-filter-btn px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 shrink-0">⛰️ 爬山健行</button>
+          <button onclick="setCategoryFilter('親子遊樂')" data-cat="親子遊樂" class="cat-filter-btn px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 shrink-0">🎡 親子遊樂</button>
+          <button onclick="setCategoryFilter('老城市場街區')" data-cat="老城市場街區" class="cat-filter-btn px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 shrink-0">🏮 老城市場街區</button>
+          <button onclick="setCategoryFilter('教育')" data-cat="教育" class="cat-filter-btn px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 shrink-0">🏛️ 教育</button>
+          <button onclick="setCategoryFilter('餐廳')" data-cat="餐廳" class="cat-filter-btn px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 shrink-0">🍽️ 餐廳</button>
+          <select id="photoFilter" onchange="renderAll()" class="ml-auto px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 shrink-0">
+            <option value="all">📷 全部</option>
+            <option value="has_photo">有照片</option>
+            <option value="no_photo">無照片</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Map + Place List Grid -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-2.5">
+        <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col">
+          <div class="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1">
+              <button onclick="setBaseLayer('street')" id="layer-street" class="layer-btn px-2 py-1 rounded-lg text-[11px] font-bold bg-teal-700 text-white">🛣️ 街道</button>
+              <button onclick="setBaseLayer('moi')" id="layer-moi" class="layer-btn px-2 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-700 border border-slate-200">🇹🇼 國土測繪</button>
+              <button onclick="setBaseLayer('topo')" id="layer-topo" class="layer-btn px-2 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-700 border border-slate-200">⛰️ 地形</button>
+            </div>
+            <button onclick="flyToTaiwan()" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-200/80 text-slate-700">🎯 全台</button>
+          </div>
+
+          <div id="taiwanMap"></div>
+
+          <div class="px-3 py-1.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+            <span>💡 點擊地圖任意處可直接新增標記</span>
+            <span class="font-semibold text-slate-700">顯示 <span id="filteredCount">0</span> 筆</span>
+          </div>
+        </div>
+
+        <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-2xs flex flex-col lg:max-h-[615px]">
+          <div class="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between">
+            <h2 class="text-sm font-extrabold text-slate-900">地點與打卡清單</h2>
+            <span class="text-[11px] text-slate-500">點「✓ 打卡傳照」可直接選 iPhone 相簿</span>
+          </div>
+          <div id="placeListContainer" class="p-2.5 space-y-2 overflow-y-auto scrollbar-thin flex-1"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 2: NEARBY RADAR & ITINERARY ==================== -->
+    <div id="view-planner" class="hidden space-y-3">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <div class="lg:col-span-5 bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">📡 附近想去 / 餐廳雷達</h2>
+              <p class="text-xs text-slate-500">出遊時一鍵找離你最近的想去地點或餐廳</p>
+            </div>
+            <button onclick="locateUserForRadar()" class="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-teal-700 text-white hover:bg-teal-800 shrink-0">
+              📍 定位我
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2 text-xs">
+            <label class="font-bold text-slate-700 shrink-0">中心點：</label>
+            <select id="radarCountySelect" onchange="renderNearbyRadar()" class="flex-1 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold">
+              <option value="gps">📍 我的 GPS 位置</option>
+            </select>
+          </div>
+
+          <div id="radarStatusText" class="text-[11px] font-semibold text-teal-800 bg-teal-50 px-3 py-1.5 rounded-xl border border-teal-100">
+            點擊「📍 定位我」即可依目前所在位置排序附近地點。
+          </div>
+
+          <div id="nearbyRadarList" class="space-y-2 max-h-[430px] overflow-y-auto scrollbar-thin"></div>
+        </div>
+
+        <div class="lg:col-span-7 bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-extrabold text-slate-900">🗓️ 一鍵順遊行程草稿</h2>
+              <p class="text-xs text-slate-500">將「想去清單」排成早、午（餐廳）、晚順遊路線</p>
+            </div>
+            <button onclick="copyItineraryText()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700">
+              📋 複製行程
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100 text-xs">
+            <select id="itineraryCounty" onchange="renderItineraryBuilder()" class="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold">
+              <option value="all">全台灣順遊</option>
+            </select>
+            <select id="itineraryDays" onchange="renderItineraryBuilder()" class="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold">
+              <option value="1">1 日遊</option>
+              <option value="2">2 天 1 夜</option>
+              <option value="3">3 天 2 夜</option>
+            </select>
+            <span id="itineraryCopyHint" class="text-xs font-bold text-emerald-700"></span>
+          </div>
+
+          <div id="itineraryOutput" class="space-y-2.5 max-h-[430px] overflow-y-auto scrollbar-thin"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 3: DOCS, SHORTCUTS & OFFLINE SYNC ==================== -->
+    <div id="view-docs" class="hidden space-y-3">
+      <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs space-y-3.5">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <div class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-800 border border-blue-200 mb-1">
+              📄 Google Docs 明細表・ambergu0201@gmail.com
+            </div>
+            <h2 class="text-base sm:text-xl font-extrabold text-slate-900">想去與已去過旅遊明細表</h2>
+            <p class="text-xs text-slate-600">可一鍵複製表格貼入 Google 文件、下載 CSV 或設定跨裝置雲端同步。</p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button onclick="copyRichTableForDocs()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white hover:bg-blue-700">
+              📋 複製表格貼入 Docs
+            </button>
+            <button onclick="openNewGoogleDoc()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-50 text-blue-800 border border-blue-200">
+              📝 開啟 Google 文件
+            </button>
+            <button onclick="exportCSV()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-800">
+              ⬇️ CSV
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
+          <select id="docsStatusFilter" onchange="renderDocsTable()" class="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold">
+            <option value="all">全部狀態</option>
+            <option value="want">🚩 只看想去</option>
+            <option value="visited">✅ 只看已去過</option>
+          </select>
+          <select id="docsCategoryFilter" onchange="renderDocsTable()" class="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-semibold">
+            <option value="all">全部分類</option>
+            <option value="爬山健行">⛰️ 爬山健行</option>
+            <option value="親子遊樂">🎡 親子遊樂</option>
+            <option value="老城市場街區">🏮 老城市場街區</option>
+            <option value="教育">🏛️ 教育</option>
+            <option value="餐廳">🍽️ 餐廳</option>
+          </select>
+          <span id="copyFeedback" class="font-bold text-emerald-700"></span>
+        </div>
+
+        <div class="overflow-x-auto border border-slate-200 rounded-xl">
+          <table id="docsDetailTable" class="w-full text-left border-collapse text-xs">
+            <thead class="bg-slate-100 text-slate-700 font-bold">
+              <tr>
+                <th class="p-2 border-b border-slate-200">狀態</th>
+                <th class="p-2 border-b border-slate-200">縣市</th>
+                <th class="p-2 border-b border-slate-200">分類</th>
+                <th class="p-2 border-b border-slate-200">名稱</th>
+                <th class="p-2 border-b border-slate-200">日期</th>
+                <th class="p-2 border-b border-slate-200">照片</th>
+                <th class="p-2 border-b border-slate-200">備註</th>
+                <th class="p-2 border-b border-slate-200">地圖</th>
+                <th class="p-2 border-b border-slate-200">打卡</th>
+              </tr>
+            </thead>
+            <tbody id="docsTableBody" class="divide-y divide-slate-100 bg-white"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- iPhone Apple Shortcuts Helper Card (Safari & Chrome) -->
+      <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold text-slate-900">⚡ iPhone 捷徑（Apple Shortcuts）一鍵傳照打卡</h3>
+            <p class="text-xs text-slate-500">
+              在 iPhone 捷徑選取相簿照片後，可快速開啟本網站（支援 <strong>Safari</strong> 或 <strong>Chrome</strong>）並自動彈出「相簿定位」視窗。
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button onclick="copyShortcutLaunchLink('auto')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 text-white hover:bg-indigo-700">
+              📋 複製一般網址（自動開啟）
+            </button>
+            <button onclick="copyShortcutLaunchLink('chrome')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 text-amber-900 border border-amber-300 hover:bg-amber-100">
+              📋 複製 Chrome 強制喚起連結
+            </button>
+          </div>
+        </div>
+
+        <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 text-xs space-y-1.5 text-slate-700">
+          <div class="font-extrabold text-slate-900">iPhone 捷徑 4 步設定法（拍完照或回飯店都能一鍵用）：</div>
+          <div>1. 打開 iPhone「<strong>捷徑</strong>」App ➔ 按右上角「<strong>＋</strong>」建立捷徑。</div>
+          <div>2. 加入動作「<strong>選取照片</strong>」（可勾選「選取多張」），再加入「<strong>拷貝至剪貼簿</strong>」或直接開啟下方網址。</div>
+          <div>3. 加入「<strong>打開 URL</strong>」，貼上上方複製的網址（尾端帶 <code class="bg-white px-1 rounded border">#scan=1</code>，開啟後會直接跳出相簿 GPS 偵測視窗）。</div>
+          <div>4. 回到網站點「<strong>📸 相簿定位</strong>」➔「<strong>從 iPhone 相簿選取照片</strong>」，即可一次把剛拍的照片抓定位並打卡！</div>
+          <div id="shortcutCopyFeedback" class="font-bold text-indigo-700 pt-1"></div>
+        </div>
+      </div>
+
+      <!-- Cloud Sync & Offline Cache / Backup Card -->
+      <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm sm:text-base font-extrabold text-slate-900">☁️ 跨裝置雲端同步、離線提醒與 JSON 備份</h3>
+            <p class="text-xs text-slate-500">
+              山區或地下室訊號不穩時，本機資料仍可正常打卡與存照；建議先匯出 JSON 備份，回到有網路處再按「⬆️ 推送」。
+            </p>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button onclick="exportJSONBackup()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500 text-white hover:bg-amber-600">
+              💾 匯出 JSON 備份
+            </button>
+            <label class="px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer">
+              📂 還原 JSON 備份
+              <input type="file" accept=".json,application/json" onchange="importJSONBackup(event)" class="hidden" />
+            </label>
+          </div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2">
+          <input id="appsScriptUrlInput" type="url" placeholder="https://script.google.com/macros/s/AKfy.../exec" class="flex-1 px-3 py-2 rounded-xl text-xs bg-slate-50 border border-slate-200" />
+          <div class="flex gap-1.5">
+            <button onclick="saveAppsScriptUrl()" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-teal-700 text-white">儲存</button>
+            <button id="pullCloudBtn" onclick="pullFromCloud()" class="px-3.5 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700">⬇️ 拉取</button>
+            <button onclick="pushToCloud()" class="px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white">⬆️ 推送</button>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between flex-wrap gap-2 text-xs">
+          <label class="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+            <input id="autoSyncOnOpen" type="checkbox" onchange="toggleAutoSyncOnOpen()" class="rounded text-teal-700" />
+            <span>有網路開啟網站時自動從雲端拉取整合</span>
+          </label>
+          <span id="storageMeterText" class="text-[11px] text-slate-500"></span>
+        </div>
+        <div id="cloudLogMessage" class="text-xs font-semibold text-slate-600"></div>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 4: ALBUM & 22 COUNTIES ==================== -->
+    <div id="view-album" class="hidden space-y-3">
+      <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-base font-extrabold text-slate-900">🏆 22 縣市足跡解鎖</h2>
+          <span id="countyProgressBadge" class="px-3 py-1 rounded-full text-xs font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200">
+            已解鎖 0 / 22
+          </span>
+        </div>
+        <div id="countyBadgesGrid" class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-11 gap-1.5"></div>
+      </div>
+
+      <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-2xs space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h2 class="text-base font-extrabold text-slate-900">📸 iPhone 旅遊相簿牆</h2>
+          <button onclick="openModal('photoScanModal')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+            📱 批次相簿 GPS 偵測
+          </button>
+        </div>
+        <div id="albumWallGrid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2.5"></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Mobile Bottom Navigation Bar -->
+  <nav class="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 pb-[var(--safe-bottom)] shadow-lg">
+    <div class="grid grid-cols-4 text-center">
+      <button onclick="switchTab('map')" id="mob-tab-map" class="mob-tab py-2 text-[11px] font-extrabold text-teal-700 bg-teal-50/70 flex flex-col items-center justify-center gap-0.5">
+        <span class="text-base">🗺️</span>
+        <span>地圖清單</span>
+      </button>
+      <button onclick="switchTab('planner')" id="mob-tab-planner" class="mob-tab py-2 text-[11px] font-semibold text-slate-600 flex flex-col items-center justify-center gap-0.5">
+        <span class="text-base">🧭</span>
+        <span>附近順路</span>
+      </button>
+      <button onclick="switchTab('docs')" id="mob-tab-docs" class="mob-tab py-2 text-[11px] font-semibold text-slate-600 flex flex-col items-center justify-center gap-0.5">
+        <span class="text-base">📄</span>
+        <span>Docs捷徑</span>
+      </button>
+      <button onclick="switchTab('album')" id="mob-tab-album" class="mob-tab py-2 text-[11px] font-semibold text-slate-600 flex flex-col items-center justify-center gap-0.5">
+        <span class="text-base">📸</span>
+        <span>相簿成就</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- ==================== MODAL 1: ADD / EDIT PLACE ==================== -->
+  <div id="placeModal" class="hidden fixed inset-0 z-[9998] bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-3 overflow-y-auto">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full p-4 sm:p-5 shadow-2xl border border-slate-200 max-h-[92vh] overflow-y-auto space-y-3">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+        <h3 id="placeModalTitle" class="text-base font-extrabold text-slate-900">新增旅遊地點</h3>
+        <button onclick="closeModal('placeModal')" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 font-bold">✕</button>
+      </div>
+
+      <form id="placeForm" onsubmit="savePlaceFromForm(event)" class="space-y-2.5 text-xs sm:text-sm">
+        <input type="hidden" id="editPlaceId" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">地點 / 餐廳名稱 *</label>
+            <input id="placeName" type="text" required placeholder="例如：合歡山、阿霞飯店" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200" />
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">狀態 *</label>
+            <select id="placeStatus" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold">
+              <option value="want">🚩 想去清單</option>
+              <option value="visited">✅ 已去過足跡</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">縣市 *</label>
+            <select id="placeCounty" onchange="syncPickerMapToCounty()" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold"></select>
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">主題分類 *</label>
+            <select id="placeCategory" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 font-semibold">
+              <option value="爬山健行">⛰️ 爬山健行</option>
+              <option value="親子遊樂">🎡 親子遊樂</option>
+              <option value="老城市場街區">🏮 老城市場街區</option>
+              <option value="教育">🏛️ 教育</option>
+              <option value="餐廳">🍽️ 餐廳</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex items-center justify-between text-xs">
+            <span class="font-bold text-slate-700">📌 拖曳圖釘或點擊微調位置</span>
+            <span id="pickerCoordLabel" class="font-mono text-[11px] text-teal-800"></span>
+          </div>
+          <div id="pickerMap"></div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">緯度</label>
+            <input id="placeLat" type="number" step="any" oninput="syncPickerMapFromInputs()" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200" />
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">經度</label>
+            <input id="placeLng" type="number" step="any" oninput="syncPickerMapFromInputs()" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">Google Maps 連結</label>
+            <input id="placeMapsUrl" type="url" placeholder="https://maps.google.com/..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200" />
+          </div>
+          <div>
+            <label class="block font-bold text-slate-700 mb-1">造訪日期</label>
+            <input id="placeVisitDate" type="date" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-slate-700 mb-1">旅遊筆記 / 心得</label>
+          <textarea id="placeNote" rows="2" placeholder="記錄想吃菜色、步道時間或旅遊心得..." class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200"></textarea>
+        </div>
+
+        <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+          <div class="flex items-center justify-between">
+            <label class="font-bold text-slate-800 text-xs">📸 從 iPhone 相簿選取照片（自動壓縮）</label>
+            <span id="formPhotoCount" class="text-[11px] font-bold text-teal-700">0 張</span>
+          </div>
+          <input type="file" accept="image/*,.heic,.HEIC" multiple onchange="handleFormPhotosUpload(event)" class="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-teal-50 file:text-teal-800" />
+          <div id="formPhotoPreview" class="flex gap-2 flex-wrap pt-1"></div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('placeModal')" class="px-4 py-2 rounded-xl font-bold text-slate-600 hover:bg-slate-100">取消</button>
+          <button type="submit" class="px-5 py-2 rounded-xl font-bold bg-teal-700 text-white hover:bg-teal-800">儲存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: SYNC GOOGLE MAPS ==================== -->
+  <div id="syncModal" class="hidden fixed inset-0 z-[9998] bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-3 overflow-y-auto">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-2xl w-full p-4 sm:p-5 shadow-2xl border border-slate-200 max-h-[92vh] overflow-y-auto space-y-3.5">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+        <div>
+          <h3 class="text-base font-extrabold text-slate-900">🔄 同步 Google Maps「想去清單」</h3>
+          <p class="text-[11px] text-slate-500">支援 .kml、.kmz、Takeout .zip / .csv 或貼上多筆店名/網址（自動防重複）</p>
+        </div>
+        <button onclick="closeModal('syncModal')" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 font-bold">✕</button>
+      </div>
+
+      <div class="border-2 border-dashed border-teal-300 bg-teal-50/40 rounded-2xl p-3.5 text-center space-y-2">
+        <div class="text-xs font-bold text-slate-800">選擇 Google 匯出檔（<span class="text-teal-700">.kml / .kmz / .zip / .csv</span>）</div>
+        <div class="flex items-center justify-center gap-2 flex-wrap">
+          <label class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-teal-700 text-white cursor-pointer">
+            選取檔案
+            <input id="syncFileInput" type="file" accept=".kml,.kmz,.zip,.csv,.txt,.json" onchange="handleSyncFileUpload(event)" class="hidden" />
+          </label>
+          <button type="button" onclick="loadSampleKmlDemo()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-white text-teal-800 border border-teal-300">
+            🧪 測試範例 KML
+          </button>
+        </div>
+      </div>
+
+      <div class="space-y-1.5">
+        <label class="block text-xs font-bold text-slate-700">或直接貼上多筆地點 / 網址（每行一筆）</label>
+        <textarea id="bulkPasteInput" rows="3" placeholder="象山親山步道 臺北市&#10;國立科工館 高雄市&#10;林聰明沙鍋魚頭 嘉義市" class="w-full px-3 py-2 rounded-xl text-xs bg-slate-50 border border-slate-200"></textarea>
+        <div class="flex justify-end">
+          <button type="button" onclick="parseBulkTextInput()" class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-slate-800 text-white">
+            解析並預覽
+          </button>
+        </div>
+      </div>
+
+      <div id="syncDiagnosticBox" class="hidden bg-slate-50 rounded-xl p-3 border border-slate-200 text-xs space-y-1"></div>
+      <div id="syncPreviewList" class="max-h-44 overflow-y-auto scrollbar-thin space-y-1.5"></div>
+
+      <div id="syncConfirmBar" class="hidden flex items-center justify-between pt-2 border-t border-slate-100">
+        <span id="syncReadyCount" class="text-xs font-bold text-teal-800"></span>
+        <button type="button" onclick="confirmImportParsedPlaces()" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white">
+          ✅ 加入想去清單
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 3: IPHONE PHOTO GPS SCAN ==================== -->
+  <div id="photoScanModal" class="hidden fixed inset-0 z-[9999] bg-slate-900/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-2.5 sm:p-3 pt-4 sm:pt-3 pb-24 sm:pb-3 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-4 sm:p-5 shadow-2xl border border-slate-200 max-h-[78vh] sm:max-h-[90vh] overflow-y-auto space-y-3.5 mb-16 sm:mb-0">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+        <div>
+          <h3 class="text-base font-extrabold text-slate-900">📱 iPhone 相簿拍照地點自動偵測</h3>
+          <p class="text-[11px] text-slate-500">讀取 EXIF GPS 座標，反查台灣地名、合併同地點照片並自動打卡「想去清單」</p>
+        </div>
+        <button onclick="closeModal('photoScanModal')" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 font-bold">✕</button>
+      </div>
+
+      <div class="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-3.5 text-center space-y-2">
+        <div class="text-xs sm:text-sm font-bold text-slate-800">一次選取多張 iPhone 相簿旅遊照片</div>
+        <p class="text-[11px] text-slate-600">
+          選取照片時請保留位置資訊；同地點 500 公尺內照片會自動合併，距離想去清單 1.5 公里內會自動標記已去過。若照片無 GPS 且已按「我目前的位置」，也可套用目前位置。
+        </p>
+        <div class="flex items-center justify-center gap-2 flex-wrap pt-1">
+          <label class="px-4 py-2 rounded-xl text-xs font-extrabold bg-indigo-600 text-white cursor-pointer">
+            從 iPhone 相簿選取照片
+            <input id="photoScanFileInput" type="file" accept="image/*,.heic,.HEIC" multiple onchange="handlePhotoGeoScan(event)" class="hidden" />
+          </label>
+          <button type="button" onclick="runSimulatedPhotoScan()" class="px-3 py-2 rounded-xl text-xs font-bold bg-white text-indigo-800 border border-indigo-300">
+            🧪 模擬 3 張 GPS 照片
+          </button>
+        </div>
+      </div>
+
+      <div id="photoScanStatus" class="text-xs font-semibold text-slate-600"></div>
+      <div id="photoScanResults" class="max-h-56 overflow-y-auto scrollbar-thin space-y-2"></div>
+
+      <div id="photoScanConfirmBar" class="hidden sticky bottom-0 bg-white/95 backdrop-blur flex items-center justify-between gap-2 py-2.5 px-1 border-t border-slate-200">
+        <span id="photoScanSummaryText" class="text-xs font-bold text-indigo-800"></span>
+        <button type="button" onclick="applyPhotoScanResults()" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold bg-emerald-600 text-white shadow-md">
+          ✨ 套用足跡與照片
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: QUICK CHECK-IN & PHOTO UPLOAD ==================== -->
+  <div id="checkInModal" class="hidden fixed inset-0 z-[9999] bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-3 overflow-y-auto">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-md w-full p-4 sm:p-5 shadow-2xl border border-slate-200 max-h-[92vh] overflow-y-auto space-y-3">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+        <h3 id="checkInTitle" class="text-base font-extrabold text-slate-900">✅ 打卡已去過 &amp; 傳照片</h3>
+        <button onclick="closeModal('checkInModal')" class="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-500 font-bold">✕</button>
+      </div>
+      <input type="hidden" id="checkInPlaceId" />
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">造訪日期</label>
+        <input id="checkInDate" type="date" class="w-full px-3 py-2 rounded-xl text-sm bg-slate-50 border border-slate-200" />
+      </div>
+
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">打卡心得 / 備註</label>
+        <textarea id="checkInNote" rows="2" placeholder="寫下這次去玩的感受或推薦餐點..." class="w-full px-3 py-2 rounded-xl text-sm bg-slate-50 border border-slate-200"></textarea>
+      </div>
+
+      <div class="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+        <label class="block text-xs font-bold text-slate-800">📸 從 iPhone 相簿上傳照片（可多選）</label>
+        <input type="file" accept="image/*,.heic,.HEIC" multiple onchange="handleCheckInPhotosUpload(event)" class="block w-full text-xs text-slate-600 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-emerald-50 file:text-emerald-800" />
+        <div id="checkInPhotoPreview" class="flex gap-2 flex-wrap pt-1"></div>
+      </div>
+
+      <div class="flex justify-end gap-2 pt-1">
+        <button type="button" onclick="closeModal('checkInModal')" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-100">取消</button>
+        <button type="button" onclick="confirmCheckInSave()" class="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white">儲存已去過打卡</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 5: LIGHTBOX ==================== -->
+  <div id="lightboxModal" onclick="closeModal('lightboxModal')" class="hidden fixed inset-0 z-[10000] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-4">
+    <div onclick="event.stopPropagation()" class="max-w-3xl w-full bg-slate-900 rounded-2xl overflow-hidden border border-slate-700 shadow-2xl">
+      <div class="px-4 py-2.5 bg-slate-800 flex items-center justify-between text-white text-xs sm:text-sm">
+        <span id="lightboxCaption" class="font-bold truncate"></span>
+        <button onclick="closeModal('lightboxModal')" class="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 font-bold">關閉 ✕</button>
+      </div>
+      <div class="bg-black flex items-center justify-center max-h-[75vh]">
+        <img id="lightboxImage" src="" alt="旅遊照片" class="max-h-[75vh] w-auto object-contain" />
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const ACCOUNT_EMAIL = 'ambergu0201@gmail.com';
+    const STORAGE_KEY_PLACES = 'tw_travel_map_pro_places_v1';
+    const STORAGE_KEY_SCRIPT_URL = 'tw_travel_map_pro_gs_url_v1';
+    const STORAGE_KEY_AUTO_SYNC = 'tw_travel_map_pro_auto_sync_v1';
+
+    const CATEGORIES = {
+      '爬山健行': { icon: '⛰️', color: '#15803d', bg: '#dcfce7' },
+      '親子遊樂': { icon: '🎡', color: '#0284c7', bg: '#e0f2fe' },
+      '老城市場街區': { icon: '🏮', color: '#b45309', bg: '#fef3c7' },
+      '教育': { icon: '🏛️', color: '#6d28d9', bg: '#ede9fe' },
+      '餐廳': { icon: '🍽️', color: '#ea580c', bg: '#ffedd5' }
+    };
+
+    const COUNTIES = [
+      { name: '基隆市', lat: 25.1276, lng: 121.7392, zoom: 12 },
+      { name: '臺北市', lat: 25.0330, lng: 121.5654, zoom: 12 },
+      { name: '新北市', lat: 25.0169, lng: 121.4628, zoom: 11 },
+      { name: '桃園市', lat: 24.9936, lng: 121.3010, zoom: 11 },
+      { name: '新竹市', lat: 24.8138, lng: 120.9675, zoom: 12 },
+      { name: '新竹縣', lat: 24.7032, lng: 121.1252, zoom: 11 },
+      { name: '苗栗縣', lat: 24.5602, lng: 120.8214, zoom: 11 },
+      { name: '臺中市', lat: 24.1477, lng: 120.6736, zoom: 11 },
+      { name: '彰化縣', lat: 24.0518, lng: 120.5161, zoom: 11 },
+      { name: '南投縣', lat: 23.9609, lng: 120.9719, zoom: 10 },
+      { name: '雲林縣', lat: 23.7092, lng: 120.4313, zoom: 11 },
+      { name: '嘉義市', lat: 23.4801, lng: 120.4491, zoom: 12 },
+      { name: '嘉義縣', lat: 23.4518, lng: 120.2555, zoom: 11 },
+      { name: '臺南市', lat: 22.9998, lng: 120.2270, zoom: 11 },
+      { name: '高雄市', lat: 22.6273, lng: 120.3014, zoom: 11 },
+      { name: '屏東縣', lat: 22.5519, lng: 120.5487, zoom: 10 },
+      { name: '宜蘭縣', lat: 24.7021, lng: 121.7378, zoom: 11 },
+      { name: '花蓮縣', lat: 23.9872, lng: 121.6016, zoom: 10 },
+      { name: '臺東縣', lat: 22.7972, lng: 121.0714, zoom: 10 },
+      { name: '澎湖縣', lat: 23.5712, lng: 119.5793, zoom: 11 },
+      { name: '金門縣', lat: 24.4487, lng: 118.3765, zoom: 12 },
+      { name: '連江縣', lat: 26.1505, lng: 119.9499, zoom: 12 }
+    ];
+
+    const SEED_PLACES = [
+      {
+        id: 'seed-1',
+        name: '合歡山主峰步道',
+        county: '南投縣',
+        category: '爬山健行',
+        status: 'want',
+        lat: 24.1422,
+        lng: 121.2725,
+        visitDate: '',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        note: '海拔 3,417 公尺百岳入門，看高山箭竹與雲海。',
+        mapsUrl: 'https://www.google.com/maps/search/?api=1&query=24.1422,121.2725',
+        photos: []
+      },
+      {
+        id: 'seed-2',
+        name: '國立科學工藝博物館',
+        county: '高雄市',
+        category: '教育',
+        status: 'visited',
+        lat: 22.6414,
+        lng: 120.3225,
+        visitDate: '2026-04-12',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        note: '互動展館很適合親子放電，熱雪天堂也很有趣。',
+        mapsUrl: 'https://www.google.com/maps/search/?api=1&query=22.6414,120.3225',
+        photos: []
+      },
+      {
+        id: 'seed-3',
+        name: '大稻埕迪化街老街',
+        county: '臺北市',
+        category: '老城市場街區',
+        status: 'visited',
+        lat: 25.0569,
+        lng: 121.5105,
+        visitDate: '2026-02-18',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        note: '南北貨、百年建築與下午茶咖啡廳散步路線。',
+        mapsUrl: 'https://www.google.com/maps/search/?api=1&query=25.0569,121.5105',
+        photos: []
+      },
+      {
+        id: 'seed-4',
+        name: '麗寶樂園探索世界',
+        county: '臺中市',
+        category: '親子遊樂',
+        status: 'want',
+        lat: 24.3254,
+        lng: 120.7135,
+        visitDate: '',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        note: '安排親子遊樂日，順便搭天空之夢摩天輪。',
+        mapsUrl: 'https://www.google.com/maps/search/?api=1&query=24.3254,120.7135',
+        photos: []
+      },
+      {
+        id: 'seed-5',
+        name: '阿霞飯店 ASHA',
+        county: '臺南市',
+        category: '餐廳',
+        status: 'want',
+        lat: 22.9958,
+        lng: 120.2007,
+        visitDate: '',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        note: '經典台菜餐廳，必點紅蟳米糕與甜湯。',
+        mapsUrl: 'https://www.google.com/maps/search/?api=1&query=22.9958,120.2007',
+        photos: []
+      },
+      {
+        id: 'seed-6',
+        name: '林聰明沙鍋魚頭',
+        county: '嘉義市',
+        category: '餐廳',
+        status: 'visited',
+        lat: 23.4793,
+        lng: 120.4512,
+        visitDate: '2026-06-05',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        note: '沙鍋菜湯頭濃郁，建議避開尖峰排隊時段。',
+        mapsUrl: 'https://www.google.com/maps/search/?api=1&query=23.4793,120.4512',
+        photos: []
+      }
+    ];
+
+    let places = [];
+    let statusFilter = 'all';
+    let categoryFilter = 'all';
+    let countyFilter = 'all';
+    let mapInstance = null;
+    let markerGroup = null;
+    let userLocationMarker = null;
+    let baseLayers = {};
+    let currentBaseLayerName = 'street';
+    let pickerMap = null;
+    let pickerMarker = null;
+    let userGpsCoords = null;
+    let formTempPhotos = [];
+    let checkInTempPhotos = [];
+    let parsedSyncCandidates = [];
+    let scannedPhotoGroups = [];
+
+    function detectBrowserLabel() {
+      const ua = navigator.userAgent || '';
+      if (/CriOS|Chrome/i.test(ua)) return 'Chrome';
+      if (/iPhone|iPad|iPod/i.test(ua) && /Safari/i.test(ua)) return 'iPhone Safari';
+      return '瀏覽器';
+    }
+
+    function updateNetworkStatus() {
+      const online = navigator.onLine !== false;
+      const pill = document.getElementById('networkStatusPill');
+      const banner = document.getElementById('offlineAlertBanner');
+      if (pill) {
+        pill.className = online
+          ? 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-800 border border-emerald-200'
+          : 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-50 text-rose-800 border border-rose-200';
+        pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${online ? 'bg-emerald-500' : 'bg-rose-500'}"></span><span>${online ? '線上' : '離線中'}</span>`;
+      }
+      if (banner) {
+        banner.classList.toggle('hidden', online);
+      }
+    }
+
+    function loadPlaces() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_PLACES);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        }
+      } catch (e) {}
+      return JSON.parse(JSON.stringify(SEED_PLACES));
+    }
+
+    function savePlaces(showQuotaWarning = true) {
+      try {
+        localStorage.setItem(STORAGE_KEY_PLACES, JSON.stringify(places));
+        updateStorageMeter();
+        return true;
+      } catch (e) {
+        if (showQuotaWarning) {
+          alert('⚠️ 瀏覽器本機儲存空間已達上限（照片過多）！建議先匯出 JSON 備份或刪除部分較舊照片。');
+        }
+        return false;
+      }
+    }
+
+    function updateStorageMeter() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY_PLACES) || '';
+        const bytes = new Blob([raw]).size;
+        const kb = (bytes / 1024).toFixed(1);
+        const pct = Math.min(100, Math.round((bytes / (5 * 1024 * 1024)) * 100));
+        const pctEl = document.getElementById('statStoragePct');
+        const meterEl = document.getElementById('storageMeterText');
+        if (pctEl) pctEl.textContent = `${pct}%`;
+        if (meterEl) meterEl.textContent = `本機儲存：約 ${kb} KB / 5,120 KB（${pct}%）`;
+      } catch (_) {}
+    }
+
+    function getScriptUrl() {
+      return (localStorage.getItem(STORAGE_KEY_SCRIPT_URL) || '').trim();
+    }
+
+    function saveAppsScriptUrl() {
+      const url = (document.getElementById('appsScriptUrlInput').value || '').trim();
+      localStorage.setItem(STORAGE_KEY_SCRIPT_URL, url);
+      document.getElementById('cloudLogMessage').textContent = url
+        ? '✅ 已儲存雲端同步網址，可按「⬆️ 推送」或「⬇️ 拉取」。'
+        : 'ℹ️ 已清除雲端同步網址。';
+    }
+
+    function toggleAutoSyncOnOpen() {
+      const checked = !!document.getElementById('autoSyncOnOpen')?.checked;
+      localStorage.setItem(STORAGE_KEY_AUTO_SYNC, checked ? '1' : '0');
+    }
+
+    async function copyShortcutLaunchLink(mode) {
+      const cleanBase = window.location.href.split('#')[0];
+      const targetUrl = `${cleanBase}#scan=1`;
+      let finalText = targetUrl;
+      if (mode === 'chrome') {
+        const withoutProto = targetUrl.replace(/^https:\/\//i, '').replace(/^http:\/\//i, '');
+        finalText = `googlechromes://${withoutProto}`;
+      }
+      try {
+        await navigator.clipboard.writeText(finalText);
+        document.getElementById('shortcutCopyFeedback').textContent =
+          mode === 'chrome'
+            ? `✅ 已複製 Chrome 喚起捷徑連結：${finalText}`
+            : `✅ 已複製捷徑開啟連結：${finalText}`;
+      } catch (_) {
+        document.getElementById('shortcutCopyFeedback').textContent = `連結：${finalText}`;
+      }
+    }
+
+    function initMap() {
+      if (typeof L === 'undefined') return;
+      mapInstance = L.map('taiwanMap', { center: [23.75, 120.95], zoom: 7, zoomControl: true });
+
+      baseLayers.street = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 });
+      baseLayers.moi = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { maxZoom: 19 });
+      baseLayers.topo = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18 });
+
+      baseLayers.street.addTo(mapInstance);
+      markerGroup = L.layerGroup().addTo(mapInstance);
+
+      mapInstance.on('click', function (e) {
+        const lat = Number(e.latlng.lat.toFixed(6));
+        const lng = Number(e.latlng.lng.toFixed(6));
+        openPlaceEditor(null, { lat, lng, county: guessNearestCounty(lat, lng) });
+      });
+
+      renderMarkers();
+    }
+
+    function quickLocateCurrentSpot() {
+      if (!navigator.geolocation) {
+        alert('此裝置不支援定位功能');
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        async pos => {
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          userGpsCoords = { lat, lng };
+          if (mapInstance && typeof L !== 'undefined') {
+            if (userLocationMarker) mapInstance.removeLayer(userLocationMarker);
+            userLocationMarker = L.circleMarker([lat, lng], {
+              radius: 9,
+              color: '#ffffff',
+              weight: 2.5,
+              fillColor: '#2563eb',
+              fillOpacity: 0.95
+            }).addTo(mapInstance).bindPopup('📍 我目前的位置').openPopup();
+            mapInstance.setView([lat, lng], 15, { animate: true });
+          }
+          const rev = await reverseGeocodeTaiwanPlace(lat, lng);
+          if (confirm(`📍 已找到你目前位置（${rev.county}${rev.name ? '・' + rev.name : ''}）\n要直接在此打卡或新增地點嗎？`)) {
+            openPlaceEditor(null, { lat, lng, county: rev.county });
+          }
+        },
+        err => alert('定位失敗：' + err.message),
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    }
+
+    function initOrUpdatePickerMap(lat, lng) {
+      if (typeof L === 'undefined') return;
+      const safeLat = (typeof lat === 'number' && !Number.isNaN(lat)) ? lat : 25.0330;
+      const safeLng = (typeof lng === 'number' && !Number.isNaN(lng)) ? lng : 121.5654;
+
+      if (!pickerMap) {
+        pickerMap = L.map('pickerMap', { center: [safeLat, safeLng], zoom: 13, zoomControl: true });
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(pickerMap);
+        pickerMarker = L.marker([safeLat, safeLng], { draggable: true }).addTo(pickerMap);
+        pickerMarker.on('dragend', () => {
+          const pos = pickerMarker.getLatLng();
+          applyPickerCoordinates(pos.lat, pos.lng, false);
+        });
+        pickerMap.on('click', e => {
+          pickerMarker.setLatLng(e.latlng);
+          applyPickerCoordinates(e.latlng.lat, e.latlng.lng, false);
+        });
+      } else {
+        pickerMap.setView([safeLat, safeLng], 13);
+        pickerMarker.setLatLng([safeLat, safeLng]);
+      }
+      applyPickerCoordinates(safeLat, safeLng, false);
+      setTimeout(() => pickerMap.invalidateSize(), 80);
+    }
+
+    function applyPickerCoordinates(lat, lng, moveMarker = true) {
+      const rLat = Number(lat.toFixed(6));
+      const rLng = Number(lng.toFixed(6));
+      document.getElementById('placeLat').value = rLat;
+      document.getElementById('placeLng').value = rLng;
+      document.getElementById('pickerCoordLabel').textContent = `${rLat}, ${rLng}`;
+      document.getElementById('placeCounty').value = guessNearestCounty(rLat, rLng);
+      if (moveMarker && pickerMarker && pickerMap) {
+        pickerMarker.setLatLng([rLat, rLng]);
+        pickerMap.setView([rLat, rLng], pickerMap.getZoom());
+      }
+    }
+
+    function syncPickerMapFromInputs() {
+      const lat = parseFloat(document.getElementById('placeLat').value);
+      const lng = parseFloat(document.getElementById('placeLng').value);
+      if (!Number.isNaN(lat) && !Number.isNaN(lng)) applyPickerCoordinates(lat, lng, true);
+    }
+
+    function syncPickerMapToCounty() {
+      const cObj = COUNTIES.find(c => c.name === document.getElementById('placeCounty').value);
+      if (cObj) applyPickerCoordinates(cObj.lat, cObj.lng, true);
+    }
+
+    function setBaseLayer(name) {
+      if (!mapInstance || !baseLayers[name]) return;
+      if (baseLayers[currentBaseLayerName] && mapInstance.hasLayer(baseLayers[currentBaseLayerName])) {
+        mapInstance.removeLayer(baseLayers[currentBaseLayerName]);
+      }
+      baseLayers[name].addTo(mapInstance);
+      currentBaseLayerName = name;
+      document.querySelectorAll('.layer-btn').forEach(btn => {
+        btn.className = 'layer-btn px-2 py-1 rounded-lg text-[11px] font-bold bg-white text-slate-700 border border-slate-200';
+      });
+      const activeBtn = document.getElementById('layer-' + name);
+      if (activeBtn) activeBtn.className = 'layer-btn px-2 py-1 rounded-lg text-[11px] font-bold bg-teal-700 text-white';
+    }
+
+    function flyToTaiwan() {
+      if (mapInstance) mapInstance.setView([23.75, 120.95], 7);
+    }
+
+    function focusPlaceOnMap(id) {
+      const p = places.find(item => item.id === id);
+      if (!p) return;
+      switchTab('map');
+      setTimeout(() => {
+        if (mapInstance && typeof p.lat === 'number' && typeof p.lng === 'number') {
+          mapInstance.setView([p.lat, p.lng], Math.max(mapInstance.getZoom(), 14), { animate: true });
+        }
+      }, 80);
+    }
+
+    function renderMarkers() {
+      if (!markerGroup || typeof L === 'undefined') return;
+      markerGroup.clearLayers();
+      getFilteredPlaces().forEach(p => {
+        if (typeof p.lat !== 'number' || typeof p.lng !== 'number' || Number.isNaN(p.lat) || Number.isNaN(p.lng)) return;
+        const catMeta = CATEGORIES[p.category] || CATEGORIES['爬山健行'];
+        const isVisited = p.status === 'visited';
+        const divIcon = L.divIcon({
+          html: `<div class="custom-pin ${isVisited ? 'pin-visited' : 'pin-want'}" style="width:34px;height:34px;background:${catMeta.bg};border-color:${catMeta.color};"><span>${catMeta.icon}</span></div>`,
+          className: '',
+          iconSize: [34, 34],
+          iconAnchor: [17, 17],
+          popupAnchor: [0, -18]
+        });
+
+        const photoPreviewHtml = (p.photos && p.photos.length > 0)
+          ? `<div class="mt-2 flex gap-1.5 overflow-x-auto">${p.photos.slice(0, 3).map(ph => `<img src="${ph.dataUrl}" class="w-12 h-12 rounded-lg object-cover border border-slate-200" onclick="openLightbox('${escapeHtml(p.name)}', '${ph.dataUrl}')" />`).join('')}</div>`
+          : '';
+
+        const popupHtml = `
+          <div class="min-w-[205px] max-w-[255px] space-y-1.5 text-xs">
+            <div class="flex items-center justify-between gap-1">
+              <span class="px-2 py-0.5 rounded-full font-bold ${isVisited ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${isVisited ? '✅ 已去過' : '🚩 想去'}</span>
+              <span class="text-slate-500 font-semibold">${escapeHtml(p.county)}・${catMeta.icon} ${escapeHtml(p.category)}</span>
+            </div>
+            <div class="font-extrabold text-sm text-slate-900">${escapeHtml(p.name)}</div>
+            ${p.note ? `<p class="text-slate-600 leading-snug">${escapeHtml(p.note)}</p>` : ''}
+            ${photoPreviewHtml}
+            <div class="pt-1.5 flex items-center gap-1.5 flex-wrap border-t border-slate-100">
+              <button onclick="openCheckInModal('${p.id}')" class="px-2.5 py-1 rounded-lg font-bold bg-emerald-600 text-white">${!isVisited ? '✓ 打卡已去過' : '📸 傳照片'}</button>
+              <button onclick="openPlaceEditor('${p.id}')" class="px-2 py-1 rounded-lg font-bold bg-slate-100 text-slate-700">編輯</button>
+              <a href="${escapeHtml(p.mapsUrl || buildMapsUrl(p.name, p.lat, p.lng))}" target="_blank" rel="noopener" class="px-2 py-1 rounded-lg font-bold bg-teal-50 text-teal-800">導航 ↗</a>
+            </div>
+          </div>`;
+
+        markerGroup.addLayer(L.marker([p.lat, p.lng], { icon: divIcon }).bindPopup(popupHtml));
+      });
+    }
+
+    function switchTab(tabName) {
+      ['map', 'planner', 'docs', 'album'].forEach(t => {
+        const view = document.getElementById('view-' + t);
+        if (view) view.classList.toggle('hidden', t !== tabName);
+        const deskBtn = document.getElementById('tab-' + t);
+        if (deskBtn) {
+          deskBtn.className = t === tabName
+            ? 'tab-btn px-3 py-1.5 rounded-lg text-sm font-bold bg-white text-teal-800 shadow-xs transition'
+            : 'tab-btn px-3 py-1.5 rounded-lg text-sm font-semibold text-slate-600 hover:text-slate-900 transition';
+        }
+        const mobBtn = document.getElementById('mob-tab-' + t);
+        if (mobBtn) {
+          mobBtn.className = t === tabName
+            ? 'mob-tab py-2 text-[11px] font-extrabold text-teal-700 bg-teal-50/70 flex flex-col items-center justify-center gap-0.5'
+            : 'mob-tab py-2 text-[11px] font-semibold text-slate-600 flex flex-col items-center justify-center gap-0.5';
+        }
+      });
+
+      if (tabName === 'map' && mapInstance) setTimeout(() => mapInstance.invalidateSize(), 60);
+      else if (tabName === 'planner') { renderNearbyRadar(); renderItineraryBuilder(); }
+      else if (tabName === 'docs') renderDocsTable();
+      else if (tabName === 'album') renderAlbumAndCounties();
+    }
+
+    function setStatusFilter(val) {
+      statusFilter = val;
+      document.querySelectorAll('.status-filter-btn').forEach(btn => {
+        btn.className = 'status-filter-btn px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700';
+      });
+      const active = document.getElementById('filter-status-' + val);
+      if (active) {
+        if (val === 'all') active.className = 'status-filter-btn px-3 py-1.5 rounded-xl text-xs font-extrabold bg-slate-900 text-white';
+        if (val === 'want') active.className = 'status-filter-btn px-3 py-1.5 rounded-xl text-xs font-extrabold bg-amber-500 text-white';
+        if (val === 'visited') active.className = 'status-filter-btn px-3 py-1.5 rounded-xl text-xs font-extrabold bg-emerald-600 text-white';
+      }
+      renderAll();
+    }
+
+    function setCategoryFilter(cat) {
+      categoryFilter = cat;
+      document.querySelectorAll('.cat-filter-btn').forEach(btn => {
+        const isActive = btn.getAttribute('data-cat') === cat;
+        btn.className = isActive
+          ? 'cat-filter-btn px-3 py-1 rounded-full text-xs font-bold bg-teal-700 text-white shrink-0'
+          : 'cat-filter-btn px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 shrink-0';
+      });
+      renderAll();
+    }
+
+    function onCountyChange() {
+      countyFilter = document.getElementById('countyFilter').value;
+      renderAll();
+      if (countyFilter !== 'all' && mapInstance) {
+        const c = COUNTIES.find(item => item.name === countyFilter);
+        if (c) mapInstance.setView([c.lat, c.lng], c.zoom, { animate: true });
+      } else {
+        flyToTaiwan();
+      }
+    }
+
+    function resetFilters() {
+      statusFilter = 'all';
+      categoryFilter = 'all';
+      countyFilter = 'all';
+      document.getElementById('countyFilter').value = 'all';
+      document.getElementById('photoFilter').value = 'all';
+      document.getElementById('searchKeyword').value = '';
+      setStatusFilter('all');
+      setCategoryFilter('all');
+      flyToTaiwan();
+    }
+
+    function getFilteredPlaces() {
+      const kw = (document.getElementById('searchKeyword')?.value || '').trim().toLowerCase();
+      const photoMode = document.getElementById('photoFilter')?.value || 'all';
+      return places.filter(p => {
+        if (statusFilter !== 'all' && p.status !== statusFilter) return false;
+        if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
+        if (countyFilter !== 'all' && p.county !== countyFilter) return false;
+        const pCount = Array.isArray(p.photos) ? p.photos.length : 0;
+        if (photoMode === 'has_photo' && pCount === 0) return false;
+        if (photoMode === 'no_photo' && pCount > 0) return false;
+        if (kw && !`${p.name} ${p.county} ${p.category} ${p.note || ''}`.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+    }
+
+    function renderAll() {
+      const total = places.length;
+      const want = places.filter(p => p.status === 'want').length;
+      const visited = places.filter(p => p.status === 'visited').length;
+      const photoCount = places.reduce((acc, p) => acc + (Array.isArray(p.photos) ? p.photos.length : 0), 0);
+
+      document.getElementById('statTotal').textContent = total;
+      document.getElementById('statWant').textContent = want;
+      document.getElementById('statVisited').textContent = visited;
+      document.getElementById('statPhotos').textContent = photoCount;
+
+      updateStorageMeter();
+      renderMarkers();
+      renderPlaceList();
+      renderDocsTable();
+      renderAlbumAndCounties();
+      renderNearbyRadar();
+      renderItineraryBuilder();
+    }
+
+    function renderPlaceList() {
+      const listEl = document.getElementById('placeListContainer');
+      const filtered = getFilteredPlaces();
+      document.getElementById('filteredCount').textContent = filtered.length;
+
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="text-center py-8 text-xs text-slate-500">目前沒有符合的地點</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map(p => {
+        const cat = CATEGORIES[p.category] || CATEGORIES['爬山健行'];
+        const isVisited = p.status === 'visited';
+        const photos = Array.isArray(p.photos) ? p.photos : [];
+
+        return `
+          <div class="p-3 rounded-xl border ${isVisited ? 'border-emerald-200 bg-emerald-50/20' : 'border-slate-200 bg-white'} space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${isVisited ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${isVisited ? '✅ 已去過' : '🚩 想去'}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold" style="background:${cat.bg};color:${cat.color};">${cat.icon} ${escapeHtml(p.category)}</span>
+                  <span class="text-[11px] font-bold text-slate-500">${escapeHtml(p.county)}</span>
+                </div>
+                <button onclick="focusPlaceOnMap('${p.id}')" class="text-left text-sm font-extrabold text-slate-900 mt-1 block truncate w-full">${escapeHtml(p.name)}</button>
+              </div>
+              <button onclick="openPlaceEditor('${p.id}')" class="px-2 py-1 rounded-lg text-xs text-slate-500 hover:bg-slate-100 shrink-0">✏️</button>
+            </div>
+
+            ${p.note ? `<p class="text-xs text-slate-600 line-clamp-2">${escapeHtml(p.note)}</p>` : ''}
+            ${p.visitDate ? `<div class="text-[11px] font-semibold text-emerald-700">📅 ${escapeHtml(p.visitDate)}</div>` : ''}
+
+            ${photos.length > 0 ? `
+              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                ${photos.map(ph => `<img src="${ph.dataUrl}" onclick="openLightbox('${escapeHtml(p.name)}', '${ph.dataUrl}')" class="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0" />`).join('')}
+                <span class="text-[11px] font-bold text-indigo-700 shrink-0">📸 ${photos.length}</span>
+              </div>` : ''}
+
+            <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-slate-100">
+              <div class="flex items-center gap-1.5">
+                <button onclick="openCheckInModal('${p.id}')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold ${!isVisited ? 'bg-emerald-600 text-white' : 'bg-indigo-50 text-indigo-800'}">
+                  ${!isVisited ? '✓ 打卡傳照' : '📸 傳照片'}
+                </button>
+                <a href="${escapeHtml(p.mapsUrl || buildMapsUrl(p.name, p.lat, p.lng))}" target="_blank" rel="noopener" class="px-2.5 py-1.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700">
+                  導航 ↗
+                </a>
+              </div>
+              <button onclick="deletePlace('${p.id}')" class="px-2 py-1 text-[11px] font-semibold text-rose-600">刪除</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function populateCountySelects() {
+      const filterSel = document.getElementById('countyFilter');
+      const formSel = document.getElementById('placeCounty');
+      const radarSel = document.getElementById('radarCountySelect');
+      const itinSel = document.getElementById('itineraryCounty');
+      const optionsHtml = COUNTIES.map(c => `<option value="${c.name}">${c.name}</option>`).join('');
+      filterSel.innerHTML = `<option value="all">🇹🇼 全台22縣市</option>` + optionsHtml;
+      formSel.innerHTML = optionsHtml;
+      if (radarSel) radarSel.innerHTML = `<option value="gps">📍 我的 GPS 位置</option>` + COUNTIES.map(c => `<option value="${c.name}">${c.name}中心</option>`).join('');
+      if (itinSel) itinSel.innerHTML = `<option value="all">全台灣順遊</option>` + optionsHtml;
+    }
+
+    function locateUserForRadar() {
+      const statusEl = document.getElementById('radarStatusText');
+      if (!navigator.geolocation) {
+        statusEl.textContent = '⚠️ 此裝置不支援 GPS 定位';
+        return;
+      }
+      statusEl.textContent = '⏳ 正在取得目前 GPS 位置...';
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          userGpsCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+          document.getElementById('radarCountySelect').value = 'gps';
+          statusEl.textContent = `✅ 已定位（${userGpsCoords.lat.toFixed(4)}, ${userGpsCoords.lng.toFixed(4)}）`;
+          renderNearbyRadar();
+        },
+        err => {
+          statusEl.textContent = `⚠️ 定位失敗（${err.message}），改以縣市中心排序`;
+          renderNearbyRadar();
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    }
+
+    function renderNearbyRadar() {
+      const listEl = document.getElementById('nearbyRadarList');
+      if (!listEl) return;
+      const mode = document.getElementById('radarCountySelect')?.value || 'gps';
+      let refLat = 25.0330, refLng = 121.5654;
+      if (mode === 'gps' && userGpsCoords) {
+        refLat = userGpsCoords.lat; refLng = userGpsCoords.lng;
+      } else {
+        const targetCounty = (mode === 'gps') ? (countyFilter !== 'all' ? countyFilter : '臺北市') : mode;
+        const cObj = COUNTIES.find(c => c.name === targetCounty) || COUNTIES[1];
+        refLat = cObj.lat; refLng = cObj.lng;
+      }
+
+      const items = places.filter(p => typeof p.lat === 'number' && typeof p.lng === 'number')
+        .map(p => ({ ...p, dist: distanceKm(refLat, refLng, p.lat, p.lng) }))
+        .sort((a, b) => a.dist - b.dist).slice(0, 12);
+
+      listEl.innerHTML = items.map(p => {
+        const cat = CATEGORIES[p.category] || CATEGORIES['爬山健行'];
+        return `
+          <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2 text-xs">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${p.status === 'visited' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">${p.status === 'visited' ? '已去過' : '想去'}</span>
+                <span class="font-bold text-slate-500">${escapeHtml(p.county)}・${cat.icon} ${escapeHtml(p.category)}</span>
+              </div>
+              <div class="font-extrabold text-slate-900 truncate mt-0.5">${escapeHtml(p.name)}</div>
+            </div>
+            <div class="text-right shrink-0">
+              <div class="font-extrabold text-teal-800">${p.dist < 1 ? Math.round(p.dist * 1000) + ' m' : p.dist.toFixed(1) + ' km'}</div>
+              <a href="${escapeHtml(p.mapsUrl || buildMapsUrl(p.name, p.lat, p.lng))}" target="_blank" rel="noopener" class="inline-block mt-0.5 px-2 py-0.5 rounded-lg bg-teal-50 text-teal-800 border border-teal-200 font-bold text-[11px]">導航 ↗</a>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function buildItineraryDays() {
+      const targetCounty = document.getElementById('itineraryCounty')?.value || 'all';
+      const days = parseInt(document.getElementById('itineraryDays')?.value || '1', 10) || 1;
+      let pool = places.filter(p => p.status === 'want');
+      if (targetCounty !== 'all') {
+        const m = pool.filter(p => p.county === targetCounty);
+        pool = m.length ? m : pool;
+      }
+      if (!pool.length) pool = [...places];
+
+      const sorted = [];
+      const rem = [...pool];
+      let cur = rem.shift();
+      while (cur) {
+        sorted.push(cur);
+        if (!rem.length) break;
+        rem.sort((a, b) => distanceKm(cur.lat || 24, cur.lng || 121, a.lat || 24, a.lng || 121) - distanceKm(cur.lat || 24, cur.lng || 121, b.lat || 24, b.lng || 121));
+        cur = rem.shift();
+      }
+
+      const slots = ['🌅 上午', '🍽️ 午餐 / 餐廳', '🌇 下午'];
+      const out = [];
+      let idx = 0;
+      for (let d = 1; d <= days; d++) {
+        const dayItems = [];
+        for (let s = 0; s < slots.length; s++) {
+          if (!sorted.length) break;
+          dayItems.push({ slot: slots[s], place: sorted[idx % sorted.length] });
+          idx++;
+        }
+        out.push({ day: d, items: dayItems });
+      }
+      return out;
+    }
+
+    function renderItineraryBuilder() {
+      const container = document.getElementById('itineraryOutput');
+      if (!container) return;
+      const plan = buildItineraryDays();
+      container.innerHTML = plan.map(d => `
+        <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1.5">
+          <div class="text-xs font-extrabold text-teal-900">📅 第 ${d.day} 天順遊草稿</div>
+          ${d.items.map(it => `
+            <div class="flex items-center justify-between gap-2 bg-white p-2 rounded-lg border border-slate-200/80 text-xs">
+              <div class="min-w-0">
+                <span class="font-bold text-amber-800 mr-1">${it.slot}</span>
+                <span class="font-extrabold text-slate-900">${escapeHtml(it.place.name)}</span>
+                <span class="text-[11px] text-slate-500 ml-1">${escapeHtml(it.place.county)}</span>
+              </div>
+              <a href="${escapeHtml(it.place.mapsUrl || buildMapsUrl(it.place.name, it.place.lat, it.place.lng))}" target="_blank" rel="noopener" class="text-teal-700 font-bold shrink-0">導航 ↗</a>
+            </div>`).join('')}
+        </div>`).join('');
+    }
+
+    async function copyItineraryText() {
+      const plan = buildItineraryDays();
+      const lines = [`台灣旅遊順遊行程（${ACCOUNT_EMAIL}）`, ''];
+      plan.forEach(d => {
+        lines.push(`【第 ${d.day} 天】`);
+        d.items.forEach(it => lines.push(`- ${it.slot}：${it.place.name}（${it.place.county}）`));
+        lines.push('');
+      });
+      try {
+        await navigator.clipboard.writeText(lines.join('\n'));
+        document.getElementById('itineraryCopyHint').textContent = '✅ 已複製行程';
+      } catch (_) {}
+    }
+
+    function openPlaceEditor(id = null, preset = null) {
+      document.getElementById('placeForm').reset();
+      formTempPhotos = [];
+      let initLat = preset?.lat, initLng = preset?.lng;
+
+      if (id) {
+        const p = places.find(item => item.id === id);
+        if (!p) return;
+        document.getElementById('placeModalTitle').textContent = '編輯地點';
+        document.getElementById('editPlaceId').value = p.id;
+        document.getElementById('placeName').value = p.name;
+        document.getElementById('placeStatus').value = p.status;
+        document.getElementById('placeCounty').value = p.county;
+        document.getElementById('placeCategory').value = p.category;
+        document.getElementById('placeLat').value = p.lat ?? '';
+        document.getElementById('placeLng').value = p.lng ?? '';
+        document.getElementById('placeMapsUrl').value = p.mapsUrl || '';
+        document.getElementById('placeVisitDate').value = p.visitDate || '';
+        document.getElementById('placeNote').value = p.note || '';
+        formTempPhotos = Array.isArray(p.photos) ? [...p.photos] : [];
+        initLat = p.lat; initLng = p.lng;
+      } else {
+        document.getElementById('placeModalTitle').textContent = '新增旅遊地點 / 餐廳';
+        document.getElementById('editPlaceId').value = '';
+        document.getElementById('placeStatus').value = 'want';
+        const cName = preset?.county || (countyFilter !== 'all' ? countyFilter : '臺北市');
+        const cObj = COUNTIES.find(c => c.name === cName) || COUNTIES[1];
+        document.getElementById('placeCounty').value = cName;
+        document.getElementById('placeCategory').value = categoryFilter !== 'all' ? categoryFilter : '爬山健行';
+        initLat = preset?.lat ?? cObj.lat;
+        initLng = preset?.lng ?? cObj.lng;
+        document.getElementById('placeLat').value = initLat;
+        document.getElementById('placeLng').value = initLng;
+      }
+
+      renderPhotoPreviewList('formPhotoPreview', formTempPhotos, idx => {
+        formTempPhotos.splice(idx, 1);
+        renderPhotoPreviewList('formPhotoPreview', formTempPhotos, null, 'formPhotoCount');
+      }, 'formPhotoCount');
+
+      openModal('placeModal');
+      initOrUpdatePickerMap(initLat, initLng);
+    }
+
+    function savePlaceFromForm(e) {
+      e.preventDefault();
+      const id = document.getElementById('editPlaceId').value;
+      const name = document.getElementById('placeName').value.trim();
+      if (!name) return;
+      const status = document.getElementById('placeStatus').value;
+      const county = document.getElementById('placeCounty').value;
+      const category = document.getElementById('placeCategory').value;
+      let lat = parseFloat(document.getElementById('placeLat').value);
+      let lng = parseFloat(document.getElementById('placeLng').value);
+      if (Number.isNaN(lat) || Number.isNaN(lng)) {
+        const cObj = COUNTIES.find(c => c.name === county) || COUNTIES[1];
+        lat = cObj.lat; lng = cObj.lng;
+      }
+      const visitDateRaw = document.getElementById('placeVisitDate').value;
+      const visitDate = status === 'visited' ? (visitDateRaw || todayString()) : visitDateRaw;
+      const note = document.getElementById('placeNote').value.trim();
+      const mapsUrl = document.getElementById('placeMapsUrl').value.trim() || buildMapsUrl(name, lat, lng);
+      const updatedAt = new Date().toISOString();
+
+      if (id) {
+        const idx = places.findIndex(p => p.id === id);
+        if (idx !== -1) places[idx] = { ...places[idx], name, status, county, category, lat, lng, visitDate, note, mapsUrl, updatedAt, photos: formTempPhotos };
+      } else {
+        places.unshift({
+          id: 'place-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+          name, status, county, category, lat, lng, visitDate, note, mapsUrl, updatedAt, photos: formTempPhotos
+        });
+      }
+      savePlaces();
+      closeModal('placeModal');
+      renderAll();
+    }
+
+    function deletePlace(id) {
+      if (!confirm('確定要刪除這筆地點與照片嗎？')) return;
+      places = places.filter(p => p.id !== id);
+      savePlaces();
+      renderAll();
+    }
+
+    function openCheckInModal(id) {
+      const p = places.find(item => item.id === id);
+      if (!p) return;
+      document.getElementById('checkInPlaceId').value = p.id;
+      document.getElementById('checkInTitle').textContent = `✅ ${p.name}`;
+      document.getElementById('checkInDate').value = p.visitDate || todayString();
+      document.getElementById('checkInNote').value = p.note || '';
+      checkInTempPhotos = Array.isArray(p.photos) ? [...p.photos] : [];
+      renderPhotoPreviewList('checkInPhotoPreview', checkInTempPhotos, idx => {
+        checkInTempPhotos.splice(idx, 1);
+        renderPhotoPreviewList('checkInPhotoPreview', checkInTempPhotos);
+      });
+      openModal('checkInModal');
+    }
+
+    async function handleCheckInPhotosUpload(e) {
+      for (const file of Array.from(e.target.files || [])) {
+        const ph = await compressImageFile(file);
+        if (ph) checkInTempPhotos.push(ph);
+      }
+      renderPhotoPreviewList('checkInPhotoPreview', checkInTempPhotos, idx => {
+        checkInTempPhotos.splice(idx, 1);
+        renderPhotoPreviewList('checkInPhotoPreview', checkInTempPhotos);
+      });
+      e.target.value = '';
+    }
+
+    async function handleFormPhotosUpload(e) {
+      for (const file of Array.from(e.target.files || [])) {
+        const ph = await compressImageFile(file);
+        if (ph) formTempPhotos.push(ph);
+      }
+      renderPhotoPreviewList('formPhotoPreview', formTempPhotos, idx => {
+        formTempPhotos.splice(idx, 1);
+        renderPhotoPreviewList('formPhotoPreview', formTempPhotos, null, 'formPhotoCount');
+      }, 'formPhotoCount');
+      e.target.value = '';
+    }
+
+    function confirmCheckInSave() {
+      const id = document.getElementById('checkInPlaceId').value;
+      const p = places.find(item => item.id === id);
+      if (!p) return;
+      p.status = 'visited';
+      p.visitDate = document.getElementById('checkInDate').value || todayString();
+      p.note = document.getElementById('checkInNote').value.trim();
+      p.updatedAt = new Date().toISOString();
+      p.photos = [...checkInTempPhotos];
+      savePlaces();
+      closeModal('checkInModal');
+      renderAll();
+    }
+
+    function renderPhotoPreviewList(containerId, list, onRemove = null, countId = null) {
+      const container = document.getElementById(containerId);
+      if (countId) {
+        const cEl = document.getElementById(countId);
+        if (cEl) cEl.textContent = `${list.length} 張`;
+      }
+      if (!container) return;
+      if (!list || !list.length) {
+        container.innerHTML = `<span class="text-[11px] text-slate-400">尚未選擇照片</span>`;
+        return;
+      }
+      container.innerHTML = list.map((ph, i) => `
+        <div class="relative">
+          <img src="${ph.dataUrl}" class="w-14 h-14 rounded-lg object-cover border border-slate-200" />
+          ${onRemove ? `<button type="button" onclick="(${onRemove.toString()})(${i})" class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">✕</button>` : ''}
+        </div>`).join('');
+    }
+
+    async function normalizeFileForCanvas(file) {
+      const isHeic = file.name.toLowerCase().endsWith('.heic') || file.type === 'image/heic';
+      if (isHeic && typeof heic2any === 'function') {
+        try {
+          const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.8 });
+          return Array.isArray(converted) ? converted[0] : converted;
+        } catch (_) {}
+      }
+      return file;
+    }
+
+    async function compressImageFile(file, maxWidth = 820, quality = 0.64) {
+      if (!file) return null;
+      if (file.size > 25 * 1024 * 1024) {
+        alert(`照片「${file.name}」超過 25MB，已略過。`);
+        return null;
+      }
+      try {
+        const playable = await normalizeFileForCanvas(file);
+        let bitmap = null;
+        if (typeof createImageBitmap === 'function') {
+          try { bitmap = await createImageBitmap(playable, { imageOrientation: 'from-image' }); } catch (_) {}
+        }
+        let width, height, drawSource;
+        if (bitmap) {
+          width = bitmap.width; height = bitmap.height; drawSource = bitmap;
+        } else {
+          const dataUrl = await readFileAsDataURL(playable);
+          const img = await loadImageElement(dataUrl);
+          width = img.naturalWidth || img.width; height = img.naturalHeight || img.height; drawSource = img;
+        }
+        if (width > maxWidth) {
+          height = Math.round((height * maxWidth) / width);
+          width = maxWidth;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, width);
+        canvas.height = Math.max(1, height);
+        canvas.getContext('2d').drawImage(drawSource, 0, 0, canvas.width, canvas.height);
+        if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+        return { name: file.name, dataUrl: canvas.toDataURL('image/jpeg', quality), takenAt: todayString() };
+      } catch (err) {
+        alert(`無法讀取照片「${file.name}」，建議於 iPhone 相簿選擇相容格式後再試。`);
+        return null;
+      }
+    }
+
+    function loadSampleKmlDemo() {
+      const sample = `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>玉山主峰登山口</name><Point><coordinates>120.8924,23.4701,0</coordinates></Point></Placemark><Placemark><name>駁二藝術特區 高雄市</name></Placemark><Placemark><name>審計新村 臺中市</name></Placemark></Document></kml>`;
+      processKmlString(sample, '範例_想去清單.kml');
+    }
+
+    async function handleSyncFileUpload(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const lower = file.name.toLowerCase();
+      try {
+        if (lower.endsWith('.kml')) processKmlString(await file.text(), file.name);
+        else if (lower.endsWith('.kmz') || lower.endsWith('.zip')) {
+          const zip = await JSZip.loadAsync(file);
+          const keys = Object.keys(zip.files).filter(k => !zip.files[k].dir);
+          const kmlKey = keys.find(k => k.toLowerCase().endsWith('.kml'));
+          const csvKey = keys.find(k => k.toLowerCase().endsWith('.csv'));
+          if (kmlKey) processKmlString(await zip.files[kmlKey].async('string'), `${file.name} (${kmlKey})`);
+          else if (csvKey) processCsvString(await zip.files[csvKey].async('string'), `${file.name} (${csvKey})`);
+          else showSyncDiagnostic(file.name, 0, '壓縮檔內無 .kml 或 .csv');
+        } else if (lower.endsWith('.csv') || lower.endsWith('.txt')) processCsvString(await file.text(), file.name);
+        else if (lower.endsWith('.json')) {
+          const data = JSON.parse(await file.text());
+          const arr = Array.isArray(data) ? data : (data.places || []);
+          renderSyncCandidates(arr.map(x => normalizeCandidate(x.name || x.title || '未命名', x.lat, x.lng, x.note || '', x.county, x.category)), file.name, `JSON ${arr.length} 筆`);
+        }
+      } catch (err) {
+        showSyncDiagnostic(file.name, 0, err.message);
+      } finally {
+        e.target.value = '';
+      }
+    }
+
+    function processKmlString(kmlText, sourceName) {
+      const xml = new DOMParser().parseFromString(kmlText, 'text/xml');
+      const placemarks = Array.from(xml.getElementsByTagNameNS('*', 'Placemark'));
+      if (!placemarks.length) {
+        showSyncDiagnostic(sourceName, 0, '未找到 <Placemark> 標記，請確認是否勾選匯出 .KML 檔案。');
+        return;
+      }
+      const items = placemarks.map(pm => {
+        const name = (getTagTextNS(pm, 'name') || '未命名地點').trim();
+        const desc = (getTagTextNS(pm, 'description') || '').trim();
+        const coordText = (getTagTextNS(pm, 'coordinates') || '').trim();
+        let lat = null, lng = null;
+        if (coordText) {
+          const parts = coordText.split(/[\s,]+/).map(Number).filter(n => !Number.isNaN(n));
+          if (parts.length >= 2) {
+            if (parts[0] >= 21 && parts[0] <= 27 && parts[1] >= 118 && parts[1] <= 123) { lat = parts[0]; lng = parts[1]; }
+            else { lng = parts[0]; lat = parts[1]; }
+          }
+        }
+        return normalizeCandidate(name, lat, lng, desc, null, null, `${name} ${desc}`);
+      });
+      renderSyncCandidates(items, sourceName, `KML 共 ${items.length} 筆`);
+    }
+
+    function processCsvString(csvText, sourceName) {
+      const lines = csvText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const rows = lines.map(splitCsvLine);
+      const startIdx = rows[0]?.some(h => /title|名稱|url|網址/i.test(h)) ? 1 : 0;
+      const items = [];
+      for (let i = startIdx; i < rows.length; i++) {
+        const [title = '', note = '', url = ''] = rows[i];
+        if (!title && !url) continue;
+        let lat = null, lng = null;
+        const m = url.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || url.match(/q=(-?\d+\.\d+),(-?\d+\.\d+)/);
+        if (m) { lat = parseFloat(m[1]); lng = parseFloat(m[2]); }
+        const name = title || extractPlaceNameFromUrl(url) || '未命名地點';
+        items.push(normalizeCandidate(name, lat, lng, note, null, null, `${name} ${note}`, url));
+      }
+      renderSyncCandidates(items, sourceName, `CSV 共 ${items.length} 筆`);
+    }
+
+    function parseBulkTextInput() {
+      const raw = (document.getElementById('bulkPasteInput').value || '').trim();
+      if (!raw) return;
+      const items = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean).map(line => {
+        if (/^https?:\/\//i.test(line)) {
+          const m = line.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/) || line.match(/q=(-?\d+\.\d+),(-?\d+\.\d+)/);
+          return normalizeCandidate(extractPlaceNameFromUrl(line) || line, m ? parseFloat(m[1]) : null, m ? parseFloat(m[2]) : null, '', null, null, line, line);
+        }
+        return normalizeCandidate(line, null, null, '', null, null, line, '');
+      });
+      renderSyncCandidates(items, '手動貼上', `共 ${items.length} 筆`);
+    }
+
+    function normalizeCandidate(name, lat, lng, note = '', forcedCounty = null, forcedCategory = null, contextText = '', mapsUrl = '') {
+      const text = contextText || `${name} ${note}`;
+      return {
+        name,
+        county: forcedCounty || detectCountyFromText(text) || (lat && lng ? guessNearestCounty(lat, lng) : '臺北市'),
+        category: forcedCategory || detectCategoryFromText(text),
+        status: 'want',
+        lat: (typeof lat === 'number' && !Number.isNaN(lat)) ? lat : null,
+        lng: (typeof lng === 'number' && !Number.isNaN(lng)) ? lng : null,
+        note,
+        mapsUrl
+      };
+    }
+
+    function isDuplicatePlace(item, lat, lng) {
+      const normName = (item.name || '').replace(/\s+/g, '').toLowerCase();
+      return places.some(p => {
+        const pNorm = (p.name || '').replace(/\s+/g, '').toLowerCase();
+        if (pNorm && normName && pNorm === normName && p.county === item.county) return true;
+        if (typeof lat === 'number' && typeof lng === 'number' && typeof p.lat === 'number' && typeof p.lng === 'number') {
+          if (distanceKm(lat, lng, p.lat, p.lng) <= 0.1) return true;
+        }
+        return false;
+      });
+    }
+
+    function showSyncDiagnostic(fileName, count, tip) {
+      parsedSyncCandidates = [];
+      const box = document.getElementById('syncDiagnosticBox');
+      box.classList.remove('hidden');
+      box.innerHTML = `<div class="font-bold text-rose-700">${escapeHtml(fileName)}（${count} 筆）</div><div class="text-slate-600">${escapeHtml(tip)}</div>`;
+      document.getElementById('syncPreviewList').innerHTML = '';
+      document.getElementById('syncConfirmBar').classList.add('hidden');
+    }
+
+    function renderSyncCandidates(items, sourceName, summaryText) {
+      parsedSyncCandidates = items;
+      const box = document.getElementById('syncDiagnosticBox');
+      box.classList.remove('hidden');
+      box.innerHTML = `<div class="font-bold text-teal-900">${escapeHtml(sourceName)}</div><div class="text-slate-600">${escapeHtml(summaryText)}</div>`;
+      document.getElementById('syncPreviewList').innerHTML = items.map(it => {
+        const cat = CATEGORIES[it.category] || CATEGORIES['爬山健行'];
+        return `<div class="flex items-center justify-between gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+          <span class="font-bold text-slate-900 truncate">${escapeHtml(it.name)}</span>
+          <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0" style="background:${cat.bg};color:${cat.color};">${cat.icon} ${escapeHtml(it.category)}・${escapeHtml(it.county)}</span>
+        </div>`;
+      }).join('');
+      document.getElementById('syncReadyCount').textContent = `準備匯入 ${items.length} 筆`;
+      document.getElementById('syncConfirmBar').classList.toggle('hidden', !items.length);
+    }
+
+    async function confirmImportParsedPlaces() {
+      if (!parsedSyncCandidates.length) return;
+      for (const item of parsedSyncCandidates) {
+        let lat = item.lat, lng = item.lng;
+        if (lat === null || lng === null) {
+          const coords = await geocodeTaiwanPlace(item.name, item.county);
+          lat = coords.lat; lng = coords.lng;
+        }
+        if (isDuplicatePlace(item, lat, lng)) continue;
+        places.unshift({
+          id: 'imp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+          name: item.name, county: item.county, category: item.category, status: 'want',
+          lat, lng, visitDate: '', updatedAt: new Date().toISOString(),
+          note: item.note || '', mapsUrl: item.mapsUrl || buildMapsUrl(item.name, lat, lng), photos: []
+        });
+      }
+      savePlaces();
+      renderAll();
+      parsedSyncCandidates = [];
+      closeModal('syncModal');
+    }
+
+    async function geocodeTaiwanPlace(name, county) {
+      const cObj = COUNTIES.find(c => c.name === county) || COUNTIES[1];
+      for (const q of [`${name} ${county} 台灣`, `${name.replace(/[｜|｜／/（(].*$/, '').trim()} 台灣`]) {
+        try {
+          await sleep(300);
+          const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=tw&q=${encodeURIComponent(q)}`);
+          if (resp.ok) {
+            const data = await resp.json();
+            if (Array.isArray(data) && data.length) return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) };
+          }
+        } catch (_) {}
+      }
+      return { lat: cObj.lat + (Math.random() - 0.5) * 0.04, lng: cObj.lng + (Math.random() - 0.5) * 0.04 };
+    }
+
+    async function reverseGeocodeTaiwanPlace(lat, lng) {
+      try {
+        const resp = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=17&addressdetails=1&lat=${lat}&lon=${lng}`);
+        if (resp.ok) {
+          const data = await resp.json();
+          const addr = data.address || {};
+          const poi = data.name || addr.amenity || addr.tourism || addr.shop || addr.road || '';
+          const county = detectCountyFromText(`${addr.city || ''} ${addr.county || ''} ${addr.state || ''}`) || guessNearestCounty(lat, lng);
+          return { name: poi, county };
+        }
+      } catch (_) {}
+      return { name: '', county: guessNearestCounty(lat, lng) };
+    }
+
+    function runSimulatedPhotoScan() {
+      const samples = [
+        { name: '合歡山主峰步道', lat: 24.1425, lng: 121.2728, takenAt: '2026-10-18', category: '爬山健行', county: '南投縣' },
+        { name: '阿霞飯店 ASHA', lat: 22.9960, lng: 120.2009, takenAt: '2026-11-02', category: '餐廳', county: '臺南市' },
+        { name: '九份老街', lat: 25.1099, lng: 121.8452, takenAt: '2026-11-15', category: '老城市場街區', county: '新北市' }
+      ];
+      scannedPhotoGroups = samples.map(s => {
+        const matched = findNearbyWantPlace(s.lat, s.lng, 1.5);
+        return {
+          key: `${s.lat.toFixed(3)},${s.lng.toFixed(3)}`,
+          name: matched ? matched.name : s.name,
+          county: matched ? matched.county : s.county,
+          category: matched ? matched.category : s.category,
+          lat: s.lat, lng: s.lng, takenAt: s.takenAt,
+          matchedWantId: matched ? matched.id : null,
+          photos: [{ name: `${s.name}.jpg`, dataUrl: makeDemoPhotoDataUrl(s.name, s.county), takenAt: s.takenAt }]
+        };
+      });
+      renderPhotoScanResults();
+    }
+
+    function extractGpsFromExifObject(parsed) {
+      if (!parsed || typeof parsed !== 'object') return null;
+      if (typeof parsed.latitude === 'number' && typeof parsed.longitude === 'number' && !Number.isNaN(parsed.latitude) && !Number.isNaN(parsed.longitude)) {
+        return { lat: parsed.latitude, lng: parsed.longitude };
+      }
+      const toDec = (arr, ref) => {
+        if (!Array.isArray(arr) || arr.length < 3) return null;
+        const val = Number(arr[0]) + Number(arr[1]) / 60 + Number(arr[2]) / 3600;
+        if (Number.isNaN(val)) return null;
+        const sign = (String(ref || '').toUpperCase().startsWith('S') || String(ref || '').toUpperCase().startsWith('W')) ? -1 : 1;
+        return val * sign;
+      };
+      const lat = toDec(parsed.GPSLatitude, parsed.GPSLatitudeRef);
+      const lng = toDec(parsed.GPSLongitude, parsed.GPSLongitudeRef);
+      if (typeof lat === 'number' && typeof lng === 'number') {
+        return { lat, lng };
+      }
+      return null;
+    }
+
+    async function extractPhotoMetadata(file) {
+      let gps = null;
+      let dateStr = todayString();
+      if (typeof exifr !== 'undefined') {
+        try {
+          const full = await exifr.parse(file, true);
+          gps = extractGpsFromExifObject(full);
+          const dt = full?.DateTimeOriginal || full?.CreateDate || full?.ModifyDate;
+          if (dt instanceof Date && !Number.isNaN(dt.getTime())) {
+            dateStr = dt.toISOString().slice(0, 10);
+          } else if (typeof dt === 'string' && dt.length >= 10) {
+            dateStr = dt.slice(0, 10).replace(/:/g, '-');
+          }
+        } catch (_) {}
+
+        if (!gps) {
+          try {
+            const gpsOnly = await exifr.gps(file);
+            if (gpsOnly && typeof gpsOnly.latitude === 'number' && typeof gpsOnly.longitude === 'number') {
+              gps = { lat: gpsOnly.latitude, lng: gpsOnly.longitude };
+            }
+          } catch (_) {}
+        }
+      }
+      return { gps, dateStr };
+    }
+
+    async function handlePhotoGeoScan(e) {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const statusEl = document.getElementById('photoScanStatus');
+      statusEl.textContent = `正在掃描 ${files.length} 張 iPhone 相簿照片...`;
+      const groupsMap = new Map();
+      let noGps = 0;
+      let fallbackUsed = 0;
+
+      for (const file of files) {
+        const meta = await extractPhotoMetadata(file);
+        let gps = meta.gps;
+        const dateStr = meta.dateStr;
+
+        const ph = await compressImageFile(file);
+        if (!ph) continue;
+        ph.takenAt = dateStr;
+
+        if (!gps) {
+          noGps++;
+          if (userGpsCoords) {
+            gps = { lat: userGpsCoords.lat, lng: userGpsCoords.lng };
+            fallbackUsed++;
+          } else {
+            continue;
+          }
+        }
+
+        let target = null;
+        for (const g of groupsMap.values()) {
+          if (distanceKm(gps.lat, gps.lng, g.lat, g.lng) <= 0.5) { target = g; break; }
+        }
+        if (!target) {
+          const rev = navigator.onLine ? await reverseGeocodeTaiwanPlace(gps.lat, gps.lng) : { name: '', county: guessNearestCounty(gps.lat, gps.lng) };
+          const matched = findNearbyWantPlace(gps.lat, gps.lng, 1.5);
+          target = {
+            key: `${gps.lat.toFixed(4)},${gps.lng.toFixed(4)}`,
+            name: matched ? matched.name : (rev.name || `${rev.county}拍照足跡`),
+            county: matched ? matched.county : rev.county,
+            category: matched ? matched.category : detectCategoryFromText(`${rev.name} ${file.name}`),
+            lat: gps.lat, lng: gps.lng, takenAt: dateStr,
+            matchedWantId: matched ? matched.id : null,
+            photos: []
+          };
+          groupsMap.set(target.key, target);
+        }
+        target.photos.push(ph);
+      }
+
+      scannedPhotoGroups = Array.from(groupsMap.values());
+      const parts = [`掃描完成：${scannedPhotoGroups.length} 個地點`];
+      if (fallbackUsed) parts.push(`${fallbackUsed} 張改用目前 GPS 定位`);
+      if (noGps - fallbackUsed > 0) parts.push(`${noGps - fallbackUsed} 張無 GPS`);
+      statusEl.textContent = parts.join('・');
+      renderPhotoScanResults();
+      e.target.value = '';
+    }
+
+    function renderPhotoScanResults() {
+      const container = document.getElementById('photoScanResults');
+      const bar = document.getElementById('photoScanConfirmBar');
+      if (!scannedPhotoGroups.length) {
+        container.innerHTML = `<div class="text-xs text-slate-500 py-3 text-center">尚未偵測到含 GPS 照片</div>`;
+        bar.classList.add('hidden');
+        return;
+      }
+      container.innerHTML = scannedPhotoGroups.map((g, idx) => `
+        <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            <img src="${g.photos[0]?.dataUrl || ''}" class="w-11 h-11 rounded-lg object-cover shrink-0" />
+            <div class="min-w-0">
+              <div class="font-extrabold text-slate-900 truncate">${escapeHtml(g.name)}</div>
+              <div class="text-[11px] text-slate-500">${escapeHtml(g.county)}・📸 ${g.photos.length} 張</div>
+            </div>
+          </div>
+          <select onchange="scannedPhotoGroups[${idx}].category = this.value" class="px-2 py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold shrink-0">
+            ${Object.keys(CATEGORIES).map(c => `<option value="${c}" ${g.category === c ? 'selected' : ''}>${c}</option>`).join('')}
+          </select>
+        </div>`).join('');
+      document.getElementById('photoScanSummaryText').textContent = `共 ${scannedPhotoGroups.length} 處足跡`;
+      bar.classList.remove('hidden');
+    }
+
+    function applyPhotoScanResults() {
+      if (!scannedPhotoGroups.length) return;
+      const nowIso = new Date().toISOString();
+      scannedPhotoGroups.forEach(g => {
+        if (g.matchedWantId) {
+          const target = places.find(p => p.id === g.matchedWantId);
+          if (target) {
+            target.status = 'visited';
+            target.visitDate = g.takenAt || todayString();
+            target.category = g.category || target.category;
+            target.updatedAt = nowIso;
+            target.photos = [...(target.photos || []), ...g.photos];
+            return;
+          }
+        }
+        places.unshift({
+          id: 'gps-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+          name: g.name, county: g.county, category: g.category, status: 'visited',
+          lat: g.lat, lng: g.lng, visitDate: g.takenAt || todayString(), updatedAt: nowIso,
+          note: '由 iPhone 照片 GPS 自動偵測', mapsUrl: buildMapsUrl(g.name, g.lat, g.lng), photos: g.photos
+        });
+      });
+      savePlaces();
+      renderAll();
+      scannedPhotoGroups = [];
+      closeModal('photoScanModal');
+    }
+
+    function findNearbyWantPlace(lat, lng, radiusKm = 1.5) {
+      let best = null, bestDist = Infinity;
+      for (const p of places) {
+        if (p.status !== 'want' || typeof p.lat !== 'number' || typeof p.lng !== 'number') continue;
+        const d = distanceKm(lat, lng, p.lat, p.lng);
+        if (d <= radiusKm && d < bestDist) { best = p; bestDist = d; }
+      }
+      return best;
+    }
+
+    function renderDocsTable() {
+      const tbody = document.getElementById('docsTableBody');
+      if (!tbody) return;
+      const st = document.getElementById('docsStatusFilter')?.value || 'all';
+      const cat = document.getElementById('docsCategoryFilter')?.value || 'all';
+      const rows = places.filter(p => (st === 'all' || p.status === st) && (cat === 'all' || p.category === cat));
+      tbody.innerHTML = rows.map(p => {
+        const isVisited = p.status === 'visited';
+        return `
+          <tr>
+            <td class="p-2 whitespace-nowrap font-bold ${isVisited ? 'text-emerald-700' : 'text-amber-700'}">${isVisited ? '✅ 已去' : '🚩 想去'}</td>
+            <td class="p-2 whitespace-nowrap">${escapeHtml(p.county)}</td>
+            <td class="p-2 whitespace-nowrap">${escapeHtml(p.category)}</td>
+            <td class="p-2 font-bold text-slate-900">${escapeHtml(p.name)}</td>
+            <td class="p-2 whitespace-nowrap">${escapeHtml(p.visitDate || '—')}</td>
+            <td class="p-2 whitespace-nowrap text-indigo-700 font-bold">${(p.photos || []).length}</td>
+            <td class="p-2 text-slate-600">${escapeHtml(p.note || '')}</td>
+            <td class="p-2 whitespace-nowrap"><a href="${escapeHtml(p.mapsUrl || buildMapsUrl(p.name, p.lat, p.lng))}" target="_blank" rel="noopener" class="text-teal-700 underline">地圖</a></td>
+            <td class="p-2 whitespace-nowrap"><button onclick="openCheckInModal('${p.id}')" class="px-2 py-1 rounded-lg text-xs font-bold bg-emerald-600 text-white">${!isVisited ? '打卡' : '照片'}</button></td>
+          </tr>`;
+      }).join('');
+    }
+
+    async function copyRichTableForDocs() {
+      const table = document.getElementById('docsDetailTable');
+      const plainText = Array.from(table.querySelectorAll('tr')).map(tr => Array.from(tr.querySelectorAll('th,td')).slice(0, 8).map(td => td.innerText.trim()).join('\t')).join('\n');
+      try {
+        await navigator.clipboard.writeText(plainText);
+        document.getElementById('copyFeedback').textContent = '✅ 已複製表格，可貼入 Google 文件';
+      } catch (_) {}
+    }
+
+    function openNewGoogleDoc() { window.open('https://docs.new', '_blank', 'noopener'); }
+
+    function exportCSV() {
+      const headers = ['狀態', '縣市', '分類', '名稱', '緯度', '經度', '造訪日期', '照片數', '備註', '連結'];
+      const lines = [headers.join(',')].concat(places.map(p => [
+        p.status === 'visited' ? '已去過' : '想去', p.county, p.category, p.name, p.lat ?? '', p.lng ?? '', p.visitDate || '', (p.photos || []).length, p.note || '', p.mapsUrl || buildMapsUrl(p.name, p.lat, p.lng)
+      ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')));
+      downloadTextFile(lines.join('\n'), 'taiwan_travel_list.csv', 'text/csv;charset=utf-8;');
+    }
+
+    function exportJSONBackup() {
+      downloadTextFile(JSON.stringify({ account: ACCOUNT_EMAIL, exportedAt: new Date().toISOString(), places }, null, 2), `taiwan_travel_backup_${todayString()}.json`, 'application/json;charset=utf-8;');
+    }
+
+    async function importJSONBackup(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const data = JSON.parse(await file.text());
+        const arr = Array.isArray(data) ? data : data.places;
+        if (!Array.isArray(arr)) return alert('JSON 格式錯誤');
+        places = arr;
+        savePlaces();
+        renderAll();
+        alert(`✅ 已還原 ${places.length} 筆資料`);
+      } finally { e.target.value = ''; }
+    }
+
+    async function pushToCloud() {
+      if (navigator.onLine === false) {
+        alert('📶 目前處於離線狀態，資料已存於本機；建議先按「💾 匯出 JSON 備份」，恢復網路後再推送。');
+        return;
+      }
+      const url = getScriptUrl();
+      if (!url) return alert('請先設定 Apps Script 網址');
+      await fetch(url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'syncAll', account: ACCOUNT_EMAIL, updatedAt: new Date().toISOString(), places }) });
+      document.getElementById('cloudLogMessage').textContent = `✅ 已推送 ${places.length} 筆（${nowTimeString()}）`;
+    }
+
+    async function pullFromCloud(silent = false) {
+      const logEl = document.getElementById('cloudLogMessage');
+      const btnEl = document.getElementById('pullCloudBtn');
+      if (navigator.onLine === false) {
+        if (logEl) logEl.textContent = '📶 目前處於離線狀態，無法拉取雲端。';
+        if (!silent) alert('📶 目前處於離線狀態，無法拉取雲端，目前顯示的是本機快取紀錄。');
+        return;
+      }
+      const url = getScriptUrl();
+      if (!url) {
+        if (logEl) logEl.textContent = '⚠️ 尚未填寫或儲存 Apps Script 網址（/exec）。';
+        if (!silent) alert('請先填入 Apps Script 網址並按「儲存」');
+        return;
+      }
+      if (!/^https:\/\/script\.google\.com\/macros\/s\//i.test(url)) {
+        const msg = '⚠️ 網址格式不像 Google Apps Script（應為 https://script.google.com/macros/s/.../exec）。';
+        if (logEl) logEl.textContent = msg;
+        if (!silent) alert(msg);
+        return;
+      }
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = '⏳ 拉取中...';
+      }
+      if (logEl) logEl.textContent = '⏳ 正在向雲端拉取資料...';
+      try {
+        const resp = await fetch(`${url}?action=getAll&t=${Date.now()}`, { method: 'GET', redirect: 'follow' });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const text = await resp.text();
+        let data = null;
+        try {
+          data = JSON.parse(text);
+        } catch (_) {
+          throw new Error('回傳非 JSON（請確認 Apps Script 存取權限已設為「所有人」，且部署為「網頁應用程式」）');
+        }
+        const remote = Array.isArray(data) ? data : (Array.isArray(data?.places) ? data.places : null);
+        if (!Array.isArray(remote)) {
+          throw new Error('雲端回傳格式缺少 places 陣列，請確認 doGet 是否有回傳資料');
+        }
+        places = mergePlacesById(places, remote);
+        savePlaces(false);
+        renderAll();
+        if (logEl) logEl.textContent = `✅ 已整合雲端（共 ${places.length} 筆，${nowTimeString()}）`;
+        if (!silent) alert(`✅ 已從雲端拉取並整合，目前共 ${places.length} 筆地點！`);
+      } catch (err) {
+        const reason = err && err.message ? err.message : '網路或權限錯誤';
+        if (logEl) logEl.textContent = `❌ 拉取失敗：${reason}（${nowTimeString()}）`;
+        if (!silent) alert(`❌ 拉取沒有成功：${reason}\n\n請檢查：\n1. Apps Script「部署 ➔ 管理部署」是否為最新「網頁應用程式」且「誰可以存取」選「所有人」。\n2. Code.gs 裡是否有寫 doGet(e) 回傳 JSON。`);
+      } finally {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = '⬇️ 拉取';
+        }
+      }
+    }
+
+    function mergePlacesById(localArr, remoteArr) {
+      const map = new Map();
+      localArr.forEach(p => map.set(p.id, { ...p }));
+      remoteArr.forEach(rp => {
+        if (!rp || !rp.id) return;
+        const ex = map.get(rp.id);
+        if (!ex) map.set(rp.id, { ...rp });
+        else {
+          const phMap = new Map();
+          [...(ex.photos || []), ...(rp.photos || [])].forEach(ph => { if (ph?.dataUrl) phMap.set(`${ph.name || ''}_${ph.dataUrl.slice(0, 60)}`, ph); });
+          const newer = (Date.parse(rp.updatedAt || 0) || 0) >= (Date.parse(ex.updatedAt || 0) || 0) ? rp : ex;
+          map.set(rp.id, { ...ex, ...newer, status: (ex.status === 'visited' || rp.status === 'visited') ? 'visited' : 'want', photos: Array.from(phMap.values()) });
+        }
+      });
+      return Array.from(map.values());
+    }
+
+    function renderAlbumAndCounties() {
+      const grid = document.getElementById('countyBadgesGrid');
+      const albumGrid = document.getElementById('albumWallGrid');
+      const badge = document.getElementById('countyProgressBadge');
+      if (!grid || !albumGrid) return;
+
+      const visitedCounties = new Set(places.filter(p => p.status === 'visited' || (p.photos && p.photos.length)).map(p => p.county));
+      if (badge) badge.textContent = `已解鎖 ${visitedCounties.size} / 22`;
+      grid.innerHTML = COUNTIES.map(c => {
+        const ok = visitedCounties.has(c.name);
+        return `<div class="p-1.5 rounded-xl border text-center text-[11px] font-bold ${ok ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-slate-50 border-slate-200 text-slate-400'}">${ok ? '🌟' : '○'}<div class="truncate">${c.name}</div></div>`;
+      }).join('');
+
+      const allPhotos = [];
+      places.forEach(p => (p.photos || []).forEach(ph => { if (ph?.dataUrl) allPhotos.push({ placeId: p.id, placeName: p.name, county: p.county, dataUrl: ph.dataUrl }); }));
+      albumGrid.innerHTML = allPhotos.length
+        ? allPhotos.map(it => `<div class="rounded-xl overflow-hidden border border-slate-200 bg-slate-50"><img src="${it.dataUrl}" onclick="openLightbox('${escapeHtml(it.placeName)}', '${it.dataUrl}')" class="aspect-square w-full object-cover" /><div class="p-1.5 text-xs font-bold truncate">${escapeHtml(it.placeName)}</div></div>`).join('')
+        : `<div class="col-span-full py-8 text-center text-xs text-slate-500">尚無旅遊照片</div>`;
+    }
+
+    function openModal(id) { document.getElementById(id)?.classList.remove('hidden'); }
+    function closeModal(id) { document.getElementById(id)?.classList.add('hidden'); }
+    function openLightbox(caption, src) { document.getElementById('lightboxCaption').textContent = caption; document.getElementById('lightboxImage').src = src; openModal('lightboxModal'); }
+    function buildMapsUrl(name, lat, lng) { return (typeof lat === 'number' && typeof lng === 'number') ? `https://www.google.com/maps/search/?api=1&query=${lat},${lng}` : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name || '台灣')}`; }
+    function detectCountyFromText(text) {
+      if (!text) return null;
+      const n = text.replace(/台/g, '臺');
+      for (const c of COUNTIES) {
+        const cn = c.name.replace(/台/g, '臺');
+        if (n.includes(cn) || text.includes(c.name) || n.includes(cn.slice(0, 2))) return c.name;
+      }
+      return null;
+    }
+    function detectCategoryFromText(text) {
+      const t = (text || '').toLowerCase();
+      if (/山|步道|登山|健行|百岳|古道|嶺|峰|trail|peak/.test(t)) return '爬山健行';
+      if (/親子|樂園|遊樂|溜滑梯|動物|水族|農場|摩天輪|kids|park/.test(t)) return '親子遊樂';
+      if (/老街|市場|夜市|商圈|聚落|眷村|百年|街區|market|street/.test(t)) return '老城市場街區';
+      if (/館|博物館|美術館|教育|書院|大學|紀念館|天文|科學|museum/.test(t)) return '教育';
+      if (/餐|食|鍋|麵|飯|咖啡|咖哩|燒肉|壽司|小吃|飲|茶|cafe|restaurant|food/.test(t)) return '餐廳';
+      return '爬山健行';
+    }
+    function guessNearestCounty(lat, lng) {
+      let best = COUNTIES[1].name, bestDist = Infinity;
+      for (const c of COUNTIES) { const d = distanceKm(lat, lng, c.lat, c.lng); if (d < bestDist) { bestDist = d; best = c.name; } }
+      return best;
+    }
+    function distanceKm(lat1, lng1, lat2, lng2) {
+      const toRad = v => (v * Math.PI) / 180, R = 6371;
+      const dLat = toRad(lat2 - lat1), dLng = toRad(lng2 - lng1);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+    function extractPlaceNameFromUrl(url) {
+      try {
+        const m = url.match(/\/maps\/place\/([^/@?]+)/);
+        if (m && m[1]) return decodeURIComponent(m[1].replace(/\+/g, ' '));
+        const q = new URL(url).searchParams.get('q') || new URL(url).searchParams.get('query');
+        if (q) return decodeURIComponent(q);
+      } catch (_) {}
+      return '';
+    }
+    function getTagTextNS(parent, localName) { return parent.getElementsByTagNameNS('*', localName)[0]?.textContent || ''; }
+    function splitCsvLine(line) {
+      const out = []; let cur = ''; let inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') { if (inQ && line[i + 1] === '"') { cur += '"'; i++; } else inQ = !inQ; }
+        else if (ch === ',' && !inQ) { out.push(cur.trim()); cur = ''; }
+        else cur += ch;
+      }
+      out.push(cur.trim()); return out;
+    }
+    function makeDemoPhotoDataUrl(title, county) {
+      const c = document.createElement('canvas'); c.width = 480; c.height = 360;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, 480, 360);
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 26px sans-serif'; ctx.fillText(title.slice(0, 14), 28, 165);
+      ctx.font = '18px sans-serif'; ctx.fillText(`${county}・GPS 快照`, 28, 205);
+      return c.toDataURL('image/jpeg', 0.72);
+    }
+    function readFileAsDataURL(file) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(file); }); }
+    function loadImageElement(src) { return new Promise((res, rej) => { const img = new Image(); img.onload = () => res(img); img.onerror = rej; img.src = src; }); }
+    function downloadTextFile(content, filename, mimeType) {
+      const blob = new Blob(['\ufeff' + content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    function escapeHtml(s) { return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+    function todayString() { return new Date().toISOString().slice(0, 10); }
+    function nowTimeString() { return new Date().toLocaleTimeString('zh-TW', { hour12: false }); }
+    function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      places = loadPlaces();
+      populateCountySelects();
+      const envPill = document.getElementById('browserEnvPill');
+      if (envPill) envPill.textContent = detectBrowserLabel();
+      updateNetworkStatus();
+      window.addEventListener('online', () => {
+        updateNetworkStatus();
+        if (localStorage.getItem(STORAGE_KEY_AUTO_SYNC) === '1' && getScriptUrl()) pullFromCloud(true);
+      });
+      window.addEventListener('offline', updateNetworkStatus);
+
+      document.getElementById('appsScriptUrlInput').value = getScriptUrl();
+      const autoSync = localStorage.getItem(STORAGE_KEY_AUTO_SYNC) === '1';
+      if (document.getElementById('autoSyncOnOpen')) document.getElementById('autoSyncOnOpen').checked = autoSync;
+
+      initMap();
+      renderAll();
+
+      if (window.location.hash.includes('scan=1')) {
+        setTimeout(() => openModal('photoScanModal'), 250);
+      } else if (autoSync && getScriptUrl() && navigator.onLine !== false) {
+        pullFromCloud(true);
+      }
+    });
+  </script>
+</body>
+</html>
